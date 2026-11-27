@@ -1,11 +1,23 @@
 {
   "fallback": "Other",
+  "ignore": [
+    "\\appdata\\",
+    "\\temp\\",
+    "\\oneDrive\\",
+    "\\downloads",
+    "\\users\\behro$",
+    "\\.cache\\",
+    "\\.agent\\",
+    "\\.config\\opencode\\plugins",
+    "\\node_modules\\"
+  ],
   "topics": [
-    { "name": "Study", "match": ["Documents\\Uni Assignments"] },
+    { "name": "Study", "match": ["Documents\\Uni Assignments", "Uni Reading Material", "Uni work notes"] },
     { "name": "Games", "match": ["Documents\\Games", "Documents\\worktrees\\echo-eden", "donya-dungeon", "prototype-kit", "Documents\\Unity Projects"] },
-    { "name": "Life", "match": ["Documents\\life-dashboard"] },
-    { "name": "Code", "match": ["Documents\\GitHub", "Documents\\atlas", "Documents\\b3z-site", "Documents\\farsi-posts"] },
-    { "name": "Tools", "match": ["\\.config\\opencode", "\\.local\\share\\opencode"] },
-    { "name": "Media", "match": ["vid-library", "CSVMusic", "Chiptone"] }
+    { "name": "Life", "match": ["Documents\\life-dashboard", "Documents\\b3z-site"] },
+    { "name": "Code", "match": ["Documents\\GitHub", "Documents\\atlas", "Darya-archive"] },
+    { "name": "Music", "match": ["Studio One", "Chiptone", "CSVMusic", "SampleBrain", "SFX"] },
+    { "name": "Media", "match": ["vid-library"] },
+    { "name": "Tools", "match": ["\\.config\\opencode", "\\.local\\share\\opencode", "\\.agent\\"] }
   ]
 }

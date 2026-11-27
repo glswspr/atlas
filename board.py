@@ -43,6 +43,7 @@ _lock = threading.Lock()
 _health = {"up": None, "since": None, "error": "", "checked": 0}
 _touch = {"at": time.time()}
 _restart_at = 0.0
+_git_cache = {}
 
 
 def log(line):
@@ -174,6 +175,61 @@ def watchdog(idle):
             down_since = time.time()
 
 
+def inspect_dirs(dirs):
+    """What a folder is doing: whether it exists, its git branch and last commit.
+    Read from files, not from a git process, so a poll of thirty folders is cheap."""
+    out = {}
+    now = time.time()
+    for folder in dirs[:80]:
+        if not isinstance(folder, str) or not folder:
+            continue
+        hit = _git_cache.get(folder)
+        if hit and now - hit["at"] < 60:
+            out[folder] = hit["info"]
+            continue
+        info = {"exists": os.path.isdir(folder), "branch": "", "subject": "", "at": 0}
+        try:
+            dot = os.path.join(folder, ".git")
+            gitdir = dot
+            if os.path.isfile(dot):
+                with open(dot, encoding="utf-8", errors="replace") as handle:
+                    first = handle.readline().strip()
+                if first.lower().startswith("gitdir:"):
+                    gitdir = first.split(":", 1)[1].strip()
+                    if not os.path.isabs(gitdir):
+                        gitdir = os.path.join(folder, gitdir)
+            if os.path.isdir(gitdir):
+                head = os.path.join(gitdir, "HEAD")
+                if os.path.isfile(head):
+                    with open(head, encoding="utf-8", errors="replace") as handle:
+                        text = handle.readline().strip()
+                    if text.startswith("ref:"):
+                        info["branch"] = text.split("/")[-1]
+                    else:
+                        info["branch"] = text[:7]
+                log_path = os.path.join(gitdir, "logs", "HEAD")
+                if os.path.isfile(log_path):
+                    with open(log_path, encoding="utf-8", errors="replace") as handle:
+                        lines = handle.readlines()[-40:]
+                    for line in reversed(lines):
+                        parts = line.rstrip("\n").split("\t", 1)
+                        if len(parts) != 2 or not parts[1].startswith("commit"):
+                            continue
+                        bits = parts[0].split()
+                        if len(bits) >= 5:
+                            try:
+                                info["at"] = int(bits[-2]) * 1000
+                            except ValueError:
+                                pass
+                        info["subject"] = parts[1][len("commit"):].strip(": ")[:90]
+                        break
+        except OSError:
+            pass
+        _git_cache[folder] = {"at": now, "info": info}
+        out[folder] = info
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "atlas"
@@ -215,8 +271,16 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         length = int(self.headers.get("content-length") or 0)
-        if length:
-            self.rfile.read(length)
+        payload = self.rfile.read(length) if length else b""
+
+        if self.path == "/local/inspect":
+            try:
+                body = json.loads(payload or b"{}")
+            except ValueError:
+                body = {}
+            dirs = body.get("dirs") or []
+            self.reply(200, json.dumps({"data": inspect_dirs(dirs)}).encode(), "application/json")
+            return
 
         if self.path == "/control/restart-server":
             ok, message = restart_server()

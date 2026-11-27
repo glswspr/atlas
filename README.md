@@ -21,6 +21,16 @@ Order at every level: something waiting on you, then work running, then most
 recent activity. A topic with nothing running starts folded, so the page opens on
 what is actually moving; click its `+` to open it.
 
+## Projects without sessions
+
+The board asks the OpenCode server for every project it knows, not only the ones
+with a session. A project whose sessions are all closed still gets a row, marked
+`closed`, with one line that says where it got to: the last commit subject, the
+branch, and how long ago. A folder with no repository says so instead.
+
+Mail, temp and cache folders are left out; `ignore` in `topics.json` holds the
+list. A project appears once its folder still exists.
+
 ## Topics
 
 `topics.json` maps a folder to a topic. The first matching rule wins; a folder

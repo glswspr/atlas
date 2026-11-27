@@ -138,6 +138,44 @@ class BoardTests(unittest.TestCase):
             urllib.request.urlopen(request, timeout=6)
         self.assertEqual(caught.exception.code, 403)
 
+    def test_inspect_reads_branch_and_last_commit(self):
+        repo = tempfile.mkdtemp()
+        git = os.path.join(repo, ".git")
+        os.makedirs(os.path.join(git, "logs"))
+        with open(os.path.join(git, "HEAD"), "w", encoding="utf-8") as handle:
+            handle.write("ref: refs/heads/main\n")
+        stamp = 1790000000
+        with open(os.path.join(git, "logs", "HEAD"), "w", encoding="utf-8") as handle:
+            handle.write(
+                "0" * 40 + " " + "0" * 40 + " A <a@b> %d +0000\tcommit: the first line\n" % stamp
+            )
+            handle.write(
+                "0" * 40 + " " + "0" * 40 + " A <a@b> %d +0000\tcheckout: moving\n" % (stamp + 5)
+            )
+        missing = os.path.join(repo, "gone")
+
+        body = json.dumps({"dirs": [repo, missing]}).encode()
+        request = urllib.request.Request(
+            BOARD + "/local/inspect", data=body, method="POST",
+            headers={"content-type": "application/json", "x-atlas": "1"},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            data = json.load(response)["data"]
+
+        self.assertEqual(data[repo]["branch"], "main")
+        self.assertEqual(data[repo]["subject"], "the first line")
+        self.assertEqual(data[repo]["at"], stamp * 1000)
+        self.assertFalse(data[missing]["exists"])
+
+    def test_inspect_needs_the_header(self):
+        request = urllib.request.Request(
+            BOARD + "/local/inspect", data=b'{"dirs":[]}', method="POST",
+            headers={"content-type": "application/json"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=6)
+        self.assertEqual(caught.exception.code, 403)
+
     def test_zz_board_exits_when_the_page_stops_asking(self):
         # A second board with a 4 second idle window; asking it nothing must end it.
         board = subprocess.Popen(

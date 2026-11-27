@@ -169,6 +169,10 @@
     .chip { font-size: 11px; padding: 3px 9px; }
     .node-meta .st { display: none; }
     .tree-folder { display: none; }
+    .stage-row .label {
+      white-space: normal;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    }
     .banner { font-size: 12px; }
   }
 </style>
@@ -307,12 +311,19 @@ async function loadTopics() {
     const body = await res.json();
     topics = {
       fallback: body.fallback || "Other",
+      ignore: (body.ignore || []).map(p => p.toLowerCase()),
       rules: (body.topics || []).map(t => ({ name: t.name, match: (t.match || []).map(m => m.toLowerCase()) })),
     };
   } catch {
-    topics = { fallback: "Other", rules: [] };
+    topics = { fallback: "Other", ignore: [], rules: [] };
   }
   return topics;
+}
+
+function ignored(folder) {
+  if (!topics) return false;
+  const haystack = folder.toLowerCase();
+  return topics.ignore.some(pattern => haystack.includes(pattern));
 }
 
 function topicOf(folder) {
@@ -324,13 +335,74 @@ function topicOf(folder) {
   return topics.fallback;
 }
 
+// Projects the OpenCode server knows about, including ones whose sessions are
+// all closed. That is how a project keeps a place on the board after its last
+// session ends.
+const NOISE = /[\\/](Temp|AppData|node_modules|\.cache)[\\/]/i;
+const HOME = "C:\\Users\\behro";
+
+let projectCache = { at: 0, list: [] };
+
+async function projects() {
+  // The project list carries icons and does not change between polls, so read it
+  // once a minute and keep it in memory.
+  if (Date.now() - projectCache.at < 60000) return projectCache.list;
+
+  let list = [];
+  try {
+    // /api/project answers with a bare array, so it does not go through get().
+    const res = await fetch("/api/project", { headers: { accept: "application/json" }, cache: "no-store" });
+    if (!res.ok) return projectCache.list;
+    const body = await res.json();
+    list = Array.isArray(body) ? body : body.data || [];
+  } catch {
+    return projectCache.list;
+  }
+
+  const byDir = new Map();
+  for (const project of list) {
+    const dir = project.canonical || "";
+    if (!dir) continue;
+    if (/^[a-z]:\\?$/i.test(dir)) continue;
+    if (NOISE.test(dir)) continue;
+    if (ignored(dir)) continue;
+    const seen = byDir.get(dir);
+    const active = project.time?.active || 0;
+    if (!seen || active > seen.active) byDir.set(dir, { dir, active });
+  }
+
+  const dirs = [...byDir.keys()];
+  if (!dirs.length) return [];
+
+  let inspected = {};
+  try {
+    const res = await fetch("/local/inspect", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-atlas": "1" },
+      body: JSON.stringify({ dirs }),
+    });
+    if (res.ok) inspected = (await res.json()).data || {};
+  } catch {
+    return projectCache.list;
+  }
+
+  projectCache = {
+    at: Date.now(),
+    list: dirs
+      .map(dir => ({ dir, active: byDir.get(dir).active, ...(inspected[dir] || {}) }))
+      .filter(p => p.exists && p.dir.toLowerCase() !== HOME.toLowerCase()),
+  };
+  return projectCache.list;
+}
+
 async function build() {
   await loadTopics();
-  const [sessions, active, permissions, forms] = await Promise.all([
+  const [sessions, active, permissions, forms, known] = await Promise.all([
     get("/api/session"),
     get("/api/session/active").catch(() => ({})),
     get("/api/permission/request").catch(() => []),
     get("/api/form").catch(() => []),
+    projects(),
   ]);
 
   const running = new Set(Object.keys(active || {}));
@@ -363,6 +435,21 @@ async function build() {
     });
   }
 
+  // Where a workspace's repository stands: the same line is used for a project
+// with live sessions and for one whose sessions are all closed.
+  const knownByDir = new Map(known.map(p => [p.dir, p]));
+  for (const [dir, group] of groups) {
+    const project = knownByDir.get(dir);
+    if (project) {
+      group.stage = {
+        branch: project.branch || "",
+        subject: project.subject || "",
+        at: project.at || 0,
+        active: project.active || 0,
+      };
+    }
+  }
+
   const rank = s => s.state === "needs" ? 0 : s.state === "working" ? 1 : 2;
   const listed = [];
   for (const group of groups.values()) {
@@ -373,6 +460,30 @@ async function build() {
     group.latest = group.sessions[0]?.updated || 0;
     group.topic = topicOf(group.folder);
     listed.push(group);
+  }
+
+  // A project with no session left still belongs on the board: show where it got
+  // to, from the last commit in its repository.
+  for (const project of known) {
+    if (groups.has(project.dir) || ignored(project.dir)) continue;
+    const parts = project.dir.split(/[\\/]/).filter(Boolean);
+    listed.push({
+      key: project.dir,
+      name: parts[parts.length - 1] || project.dir,
+      folder: project.dir,
+      sessions: [],
+      needs: 0,
+      working: 0,
+      liveCount: 0,
+      latest: project.at || project.active || 0,
+      topic: topicOf(project.dir),
+      stage: {
+        branch: project.branch || "",
+        subject: project.subject || "",
+        at: project.at || 0,
+        active: project.active || 0,
+      },
+    });
   }
 
   // Topics hold workspaces; both levels carry the same urgency order.
@@ -397,6 +508,7 @@ async function build() {
     name: g.name, folder: g.folder, needs: g.needs, working: g.working, latest: g.latest,
     sessions: g.sessions.slice(0, IDLE_LIMIT + g.liveCount),
     more: Math.max(0, g.sessions.length - (IDLE_LIMIT + g.liveCount)),
+    stage: g.stage || null,
   });
 
   return {
@@ -502,26 +614,70 @@ function taskRows(session, info, lastNode) {
   return rows;
 }
 
+function stageRow(group) {
+  const stage = group.stage || {};
+  const row = document.createElement("div");
+  row.className = "row stage-row";
+  row.dataset.state = "idle";
+
+  const twig = document.createElement("span");
+  twig.className = "twig";
+  twig.textContent = "└─ ";
+  row.appendChild(twig);
+
+  const node = document.createElement("div");
+  node.className = "node";
+  const line = document.createElement("div");
+  line.className = "node-line";
+
+  const label = document.createElement("span");
+  label.className = "label";
+  label.textContent = stage.subject || (stage.branch ? "no commits yet" : "no repository");
+  line.appendChild(label);
+
+  const meta = document.createElement("span");
+  meta.className = "node-meta";
+  const bits = [];
+  if (stage.branch) bits.push("<span>" + escapeHTML(stage.branch) + "</span>");
+  if (stage.at) bits.push("<span>" + elapsed(stage.at) + " ago</span>");
+  else if (stage.active) bits.push("<span>seen " + elapsed(stage.active) + " ago</span>");
+  meta.innerHTML = bits.join("");
+  line.appendChild(meta);
+
+  node.appendChild(line);
+  row.appendChild(node);
+  return row;
+}
+
 function tree(group, info) {
   const box = document.createElement("section");
   box.className = "tree";
   box.dataset.needs = group.needs ? "1" : "0";
+  if (!group.sessions.length) box.dataset.quiet = "1";
 
   const head = document.createElement("div");
   head.className = "tree-head";
+  const count = group.sessions.length + (group.more || 0);
   head.innerHTML =
     '<span class="tree-name">' + escapeHTML(group.name) + "</span>" +
     (group.folder && group.folder !== group.name ? '<span class="tree-folder">' + escapeHTML(group.folder) + "</span>" : "") +
     '<span class="tree-meta">' +
       (group.working ? '<span class="w">' + group.working + " working</span>" : "") +
       (group.needs ? '<span class="n">' + group.needs + " needs you</span>" : "") +
-      "<span>" + (group.sessions.length + (group.more || 0)) + (group.sessions.length + (group.more || 0) === 1 ? " session" : " sessions") + "</span>" +
+      (count ? "<span>" + count + (count === 1 ? " session" : " sessions") + "</span>" : "<span>closed</span>") +
     "</span>";
   box.appendChild(head);
 
+  if (!group.sessions.length) {
+    if (group.stage) box.appendChild(stageRow(group));
+    return box;
+  }
+
+  const hasStage = !!(group.stage && (group.stage.at || group.stage.branch));
+
   group.sessions.forEach((session, index) => {
     const detail = info[session.id];
-    const lastNode = index === group.sessions.length - 1 && !group.more;
+    const lastNode = index === group.sessions.length - 1 && !group.more && !hasStage;
     box.appendChild(sessionRow(session, detail, lastNode && !detail?.todos?.length));
     if (detail?.todos?.length) {
       for (const row of taskRows(session, detail, lastNode)) box.appendChild(row);
@@ -534,6 +690,8 @@ function tree(group, info) {
     more.textContent = "+" + group.more + " more in this workspace";
     box.appendChild(more);
   }
+
+  if (hasStage) box.appendChild(stageRow(group));
   return box;
 }
 
