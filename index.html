@@ -88,20 +88,42 @@
   button:disabled { opacity: .5; cursor: default; }
   button.primary { border-color: var(--work); color: var(--work); }
 
-  main { display: grid; gap: 14px; padding: 16px; max-width: 1200px; }
+  main { display: grid; gap: 22px; padding: 16px; max-width: 1200px; }
   .empty { color: var(--faint); font-size: 13px; padding: 4px 0; }
 
-  .tree {
+  .topic { display: flex; flex-direction: column; gap: 9px; }
+  .topic-head { display: flex; align-items: baseline; gap: 10px; padding: 0 2px; }
+  .topic-name {
+    font-size: 11px; font-weight: 700; letter-spacing: .13em;
+    text-transform: uppercase; color: var(--dim);
+  }
+  .topic[data-needs="1"] .topic-name { color: var(--needs); }
+  .topic-meta { margin-left: auto; display: flex; gap: 10px; font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .topic-meta .w { color: var(--work); }
+  .topic-meta .n { color: var(--needs); }
+  .fold {
+    width: 18px; height: 18px; padding: 0; line-height: 1;
+    font-size: 13px; border-radius: 5px; color: var(--faint);
+    background: transparent; border-color: transparent;
+  }
+  .fold:hover { color: var(--text); border-color: var(--line); }
+  .topic-body {
+    display: grid; gap: 0;
     border: 1px solid var(--line); border-radius: 10px;
     background: var(--panel); overflow: hidden;
   }
-  .tree[data-needs="1"] { border-color: var(--needs); }
+
+  .tree {
+    background: transparent; overflow: hidden;
+  }
+  .tree + .tree { border-top: 1px solid var(--line); }
+  .tree[data-needs="1"] .tree-head { box-shadow: inset 3px 0 0 var(--needs); }
   .tree-head {
     display: flex; align-items: center; gap: 9px;
-    padding: 9px 13px; border-bottom: 1px solid var(--line);
-    background: var(--panel-2);
+    padding: 7px 13px;
+    background: transparent;
   }
-  .tree-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+  .tree-name { font-weight: 600; font-size: 13px; white-space: nowrap; color: var(--dim); }
   .tree-folder { color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .tree-meta { margin-left: auto; display: flex; gap: 10px; color: var(--faint); font-size: 11px; white-space: nowrap; flex: none; }
   .tree-meta .w { color: var(--work); }
@@ -173,6 +195,7 @@
 <main id="board"></main>
 <script>
 const STORE = "atlas:model";
+const FOLD = "atlas:folded";
 const POLL = 3000;
 const IDLE_LIMIT = 6;
 
@@ -180,6 +203,9 @@ const cache = new Map();   // sessionID -> { at, todos, doing }
 let model = null;          // last painted model
 let failing = null;        // null | "server" | "board"
 let busy = false;
+let folded = new Map();    // topic name -> true when the person closed it
+
+try { folded = new Map(Object.entries(JSON.parse(localStorage.getItem(FOLD) || "{}"))); } catch {}
 
 // ---------- reading ----------
 
@@ -269,7 +295,37 @@ function stateOf(session, running, needs) {
   return "idle";
 }
 
+// topics.json maps a folder to a topic. First match wins; unmatched folder
+// takes the fallback. The file is optional: without it every workspace is Other.
+let topics = null;
+
+async function loadTopics() {
+  if (topics) return topics;
+  try {
+    const res = await fetch("/topics.json", { cache: "no-store" });
+    if (!res.ok) throw new Error("no topics");
+    const body = await res.json();
+    topics = {
+      fallback: body.fallback || "Other",
+      rules: (body.topics || []).map(t => ({ name: t.name, match: (t.match || []).map(m => m.toLowerCase()) })),
+    };
+  } catch {
+    topics = { fallback: "Other", rules: [] };
+  }
+  return topics;
+}
+
+function topicOf(folder) {
+  if (!topics || !folder) return topics ? topics.fallback : "Other";
+  const haystack = folder.toLowerCase();
+  for (const rule of topics.rules) {
+    for (const match of rule.match) if (haystack.includes(match)) return rule.name;
+  }
+  return topics.fallback;
+}
+
 async function build() {
+  await loadTopics();
   const [sessions, active, permissions, forms] = await Promise.all([
     get("/api/session"),
     get("/api/session/active").catch(() => ({})),
@@ -315,22 +371,44 @@ async function build() {
     group.working = group.sessions.filter(s => s.state === "working").length;
     group.liveCount = group.sessions.filter(s => rank(s) < 2).length;
     group.latest = group.sessions[0]?.updated || 0;
+    group.topic = topicOf(group.folder);
     listed.push(group);
   }
-  listed.sort((a, b) => (b.needs - a.needs) || (b.working - a.working) || (b.latest - a.latest));
+
+  // Topics hold workspaces; both levels carry the same urgency order.
+  const byTopic = new Map();
+  for (const group of listed) {
+    if (!byTopic.has(group.topic)) byTopic.set(group.topic, { name: group.topic, groups: [] });
+    byTopic.get(group.topic).groups.push(group);
+  }
+  const topicList = [];
+  for (const topic of byTopic.values()) {
+    topic.groups.sort((a, b) => (b.needs - a.needs) || (b.working - a.working) || (b.latest - a.latest));
+    topic.needs = topic.groups.reduce((sum, g) => sum + g.needs, 0);
+    topic.working = topic.groups.reduce((sum, g) => sum + g.working, 0);
+    topic.sessions = topic.groups.reduce((sum, g) => sum + g.sessions.length, 0);
+    topic.latest = topic.groups[0]?.latest || 0;
+    topicList.push(topic);
+  }
+  topicList.sort((a, b) => (b.needs - a.needs) || (b.working - a.working) || (b.latest - a.latest));
 
   const day = all.filter(s => (s.time?.updated || 0) > Date.now() - 864e5);
+  const pack = g => ({
+    name: g.name, folder: g.folder, needs: g.needs, working: g.working, latest: g.latest,
+    sessions: g.sessions.slice(0, IDLE_LIMIT + g.liveCount),
+    more: Math.max(0, g.sessions.length - (IDLE_LIMIT + g.liveCount)),
+  });
+
   return {
     at: Date.now(),
     working: all.filter(s => running.has(s.id) || needs.has(s.id)).length,
     needs: needs.size,
     cost: day.reduce((sum, s) => sum + (s.cost || 0), 0),
     tokens: day.reduce((sum, s) => sum + (s.tokens?.input || 0) + (s.tokens?.output || 0), 0),
-    groups: listed.map(g => ({
-      name: g.name, folder: g.folder, needs: g.needs, working: g.working, latest: g.latest,
-      sessions: g.sessions.slice(0, IDLE_LIMIT + g.liveCount),
-      more: Math.max(0, g.sessions.length - (IDLE_LIMIT + g.liveCount)),
-      info,
+    info,
+    topics: topicList.map(t => ({
+      name: t.name, needs: t.needs, working: t.working, sessions: t.sessions, latest: t.latest,
+      groups: t.groups.map(pack),
     })),
   };
 }
@@ -343,6 +421,18 @@ function shortCount(n) {
 
 function money(v) {
   return v ? "$" + v.toFixed(v < 1 ? 3 : 2) : "";
+}
+
+// The last message is raw model text: drop the context tags and markdown noise
+// so one line under a session stays readable.
+function clean(text) {
+  return String(text)
+    .replace(/§[0-9a-zA-Z]+§/g, " ")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[#*_`>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
 }
 
 function sessionRow(session, info, lastNode) {
@@ -382,7 +472,7 @@ function sessionRow(session, info, lastNode) {
   if (!info?.todos?.length && info?.doing) {
     const under = document.createElement("div");
     under.className = "under";
-    under.textContent = info.doing.slice(0, 120);
+    under.textContent = clean(info.doing);
     node.appendChild(under);
   }
   row.appendChild(node);
@@ -425,7 +515,7 @@ function tree(group, info) {
     '<span class="tree-meta">' +
       (group.working ? '<span class="w">' + group.working + " working</span>" : "") +
       (group.needs ? '<span class="n">' + group.needs + " needs you</span>" : "") +
-      "<span>" + group.sessions.length + (group.sessions.length === 1 ? " session" : " sessions") + "</span>" +
+      "<span>" + (group.sessions.length + (group.more || 0)) + (group.sessions.length + (group.more || 0) === 1 ? " session" : " sessions") + "</span>" +
     "</span>";
   box.appendChild(head);
 
@@ -447,6 +537,46 @@ function tree(group, info) {
   return box;
 }
 
+function topicSection(topic, info) {
+  const box = document.createElement("section");
+  box.className = "topic";
+  box.dataset.needs = topic.needs ? "1" : "0";
+
+  const head = document.createElement("div");
+  head.className = "topic-head";
+  head.innerHTML =
+    '<span class="topic-name">' + escapeHTML(topic.name) + "</span>" +
+    '<span class="topic-meta">' +
+      (topic.working ? '<span class="w">' + topic.working + " working</span>" : "") +
+      (topic.needs ? '<span class="n">' + topic.needs + " needs you</span>" : "") +
+      "<span>" + topic.sessions + (topic.sessions === 1 ? " session" : " sessions") + "</span>" +
+    "</span>";
+
+  const fold = document.createElement("button");
+  fold.className = "fold";
+  // A topic with nothing running starts closed, so the page shows work first.
+  const stored = folded.get(topic.name);
+  const closed = stored === undefined ? (topic.working === 0 && topic.needs === 0) : stored;
+  fold.textContent = closed ? "+" : "−";
+  fold.title = closed ? "Open " + topic.name : "Close " + topic.name;
+  fold.addEventListener("click", event => {
+    event.stopPropagation();
+    folded.set(topic.name, !closed);
+    try { localStorage.setItem(FOLD, JSON.stringify(Object.fromEntries(folded))); } catch {}
+    paint(null, false);
+  });
+  head.appendChild(fold);
+  box.appendChild(head);
+
+  if (!closed) {
+    const body = document.createElement("div");
+    body.className = "topic-body";
+    for (const group of topic.groups) body.appendChild(tree(group, info));
+    box.appendChild(body);
+  }
+  return box;
+}
+
 function paint(data, stale) {
   if (data) model = data;
 
@@ -464,7 +594,7 @@ function paint(data, stale) {
     board.innerHTML = '<div class="empty">Nothing to show yet.</div>';
     return;
   }
-  for (const group of model.groups) board.appendChild(tree(group, group.info || {}));
+  for (const topic of model.topics || []) board.appendChild(topicSection(topic, model.info || {}));
 
   const banner = document.getElementById("banner");
   if (!failing) {

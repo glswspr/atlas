@@ -1,0 +1,11 @@
+{
+  "fallback": "Other",
+  "topics": [
+    { "name": "Study", "match": ["Documents\\Uni Assignments"] },
+    { "name": "Games", "match": ["Documents\\Games", "Documents\\worktrees\\echo-eden", "donya-dungeon", "prototype-kit", "Documents\\Unity Projects"] },
+    { "name": "Life", "match": ["Documents\\life-dashboard"] },
+    { "name": "Code", "match": ["Documents\\GitHub", "Documents\\atlas", "Documents\\b3z-site", "Documents\\farsi-posts"] },
+    { "name": "Tools", "match": ["\\.config\\opencode", "\\.local\\share\\opencode"] },
+    { "name": "Media", "match": ["vid-library", "CSVMusic", "Chiptone"] }
+  ]
+}
