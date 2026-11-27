@@ -13,6 +13,12 @@ Life cycle
     Atlas window exists and the board is not answering, which is what the login
     task and the Atlas shortcut call.
 
+Servers
+    /servers reports every entry in servers.json with its state, and
+    /servers/start, /servers/stop and /servers/ensure act on one entry through
+    servers.py. The panel in the page and the logon task therefore share one
+    registry.
+
     python board.py                 serve on 127.0.0.1:8897 until idle
     python board.py --ensure        start only if an Atlas window needs it
     python board.py --once          print the server health and exit
@@ -30,6 +36,8 @@ import traceback
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import servers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, "atlas.log")
@@ -253,6 +261,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/"):
                 self.proxy()
                 return
+            if self.path.startswith("/servers/status"):
+                try:
+                    body = json.dumps(servers.snapshot(fresh=True))
+                except ValueError as error:
+                    body = json.dumps({"checked": time.time(), "servers": [], "problems": [{"kind": "registry", "text": str(error)}]})
+                self.reply(200, body.encode(), "application/json")
+                return
             self.static()
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -293,7 +308,46 @@ class Handler(BaseHTTPRequestHandler):
             threading.Timer(0.4, relaunch).start()
             return
 
+        if self.path == "/servers/start":
+            self.act(payload, servers.start)
+            return
+
+        if self.path == "/servers/stop":
+            self.act(payload, servers.stop)
+            return
+
+        if self.path == "/servers/ensure":
+            try:
+                self.reply(200, json.dumps(servers.ensure()).encode(), "application/json")
+            except ValueError as error:
+                self.reply(400, json.dumps({"ok": False, "message": str(error)}).encode(), "application/json")
+            return
+
         self.reply(404, b'{"error":"unknown control"}', "application/json")
+
+    def act(self, payload, action):
+        """Run a start or stop for the id named in the request body."""
+        try:
+            body = json.loads(payload or b"{}")
+        except ValueError:
+            body = {}
+        server_id = str(body.get("id") or "").strip()
+        try:
+            entry = servers.entry_for(server_id)
+        except (LookupError, ValueError) as error:
+            self.reply(400, json.dumps({"ok": False, "message": str(error)}).encode(), "application/json")
+            return
+        except Exception:
+            log("servers: %s hit a registry problem\n%s" % (server_id, traceback.format_exc()[-600:]))
+            self.reply(500, json.dumps({"ok": False, "message": "the registry could not be read"}).encode(), "application/json")
+            return
+        try:
+            result = action(entry)
+        except Exception:
+            log("servers: %s %s failed\n%s" % (action.__name__, server_id, traceback.format_exc()[-800:]))
+            self.reply(500, json.dumps({"ok": False, "message": "the action failed"}).encode(), "application/json")
+            return
+        self.reply(200 if result.get("ok") else 503, json.dumps(result).encode(), "application/json")
 
     def static(self):
         name = "index.html" if self.path in ("/", "") else self.path.lstrip("/").split("?")[0]
@@ -303,8 +357,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with open(path, "rb") as handle:
             body = handle.read()
-        kind = "text/html; charset=utf-8" if name.endswith(".html") else "application/octet-stream"
-        self.reply(200, body, kind)
+        self.reply(200, body, kind_of(name))
 
     def proxy(self):
         url, auth = credentials()
@@ -342,6 +395,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("cache-control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+
+KINDS = {
+    ".html": "text/html; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".log": "text/plain; charset=utf-8",
+}
+
+
+def kind_of(name):
+    return KINDS.get(os.path.splitext(name)[1].lower(), "application/octet-stream")
 
 
 def windowless_python():

@@ -10,11 +10,13 @@
 
     1. installs the startup entry that opens the window at login,
     2. registers the one-minute "Atlas ensure" task that starts the board only
-       when an Atlas window is open and the board is not answering,
-    3. starts the board now.
+       when an Atlas window is open and the board is not answering, and starts
+       every server in servers.json marked auto,
+    3. starts every server in servers.json marked auto, then the board now.
 
     There is no Windows service and nothing resident: the board exits 90 seconds
-    after the page stops asking.
+    after the page stops asking. The servers it starts are detached from the
+    board, so they keep running after it exits.
 #>
 
 param(
@@ -56,6 +58,13 @@ if ($Remove) {
 if (-not (Test-Path $Python)) { throw "python not found at $Python; pass -Python" }
 if (-not (Test-Path (Join-Path $here "board.py"))) { throw "board.py is not beside install.ps1" }
 
+# pythonw writes nothing to a console, so the reporting below uses the console
+# build beside it when there is one. The installed wrappers keep pythonw, because
+# they must not flash a window; their failures land in logs/servers.log.
+$console = $Python
+$probe = $Python -replace "pythonw\.exe$", "python.exe"
+if ($probe -ne $Python -and (Test-Path $probe)) { $console = $probe }
+
 # 1. Startup entry. The template carries __DIR__ so the folder can move.
 $template = Get-Content (Join-Path $here "launch.vbs") -Raw
 $template = $template.Replace("__DIR__", $here)
@@ -63,11 +72,16 @@ Set-Content -Path $shortcut -Value $template -Encoding ASCII
 Say (Test-Path $shortcut) "startup entry: $shortcut"
 
 # 2. The one-minute task, through a wrapper so the path needs no quoting games.
+#    The servers come first: they must be up whether or not a window is open, so
+#    a link you paste is never dead. The board follows, and only starts when an
+#    Atlas window is actually asking for it.
 $wrapper = Join-Path $here "ensure.vbs"
 $ensure = @"
-' Atlas ensure - starts the board only when an Atlas window is open and the
-' board is not answering. Run every minute by the "Atlas ensure" task.
+' Atlas ensure - run every minute by the "Atlas ensure" task.
+' Starts every server in servers.json marked auto, then the board itself, which
+' only starts when an Atlas window is open and the board is not answering.
 Set shell = CreateObject("WScript.Shell")
+shell.Run """$Python"" ""$here\servers.py"" --ensure", 0, False
 shell.Run """$Python"" ""$here\board.py"" --ensure", 0, False
 "@
 Set-Content -Path $wrapper -Value $ensure -Encoding ASCII
@@ -77,7 +91,13 @@ $run = "wscript.exe `"$wrapper`""
 $created = ((& schtasks /Query /TN $taskName 2>&1) -match "Atlas ensure")
 Say $created "scheduled task: $taskName, every minute"
 
-# 3. Start it now.
+# 3. Start the servers this machine expects, then the board.
+$serversPy = Join-Path $here "servers.py"
+if (Test-Path $serversPy) {
+    & $console $serversPy --ensure 2>&1 | ForEach-Object { if ($_ -match "^\s*(started|failed|skipped):") { Write-Host ("     " + $_) } }
+    Say ($LASTEXITCODE -eq 0) "servers ensured from servers.json"
+}
+
 $answering = $false
 try { $answering = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/health" -TimeoutSec 2).StatusCode -eq 200 } catch {}
 if (-not $answering) {
@@ -93,3 +113,8 @@ Say $answering "board answering on http://127.0.0.1:$Port/"
 
 $health = try { (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/health" -TimeoutSec 3).Content | ConvertFrom-Json } catch { $null }
 if ($health) { Say ([bool]$health.up) "OpenCode server reachable" }
+
+if (Test-Path $serversPy) {
+    Write-Host ""
+    & $console $serversPy --status 2>&1 | ForEach-Object { Write-Host ("     " + $_) }
+}

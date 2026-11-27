@@ -1,0 +1,59 @@
+{
+  "python": "C:\\Python314\\pythonw.exe",
+  "servers": [
+    {
+      "id": "atlas",
+      "name": "Atlas",
+      "port": 8897,
+      "folder": "C:\\Users\\behro\\Documents\\atlas",
+      "path": "/",
+      "self": true,
+      "auto": false
+    },
+    {
+      "id": "study",
+      "name": "C++ study",
+      "port": 8898,
+      "folder": "C:\\Users\\behro\\Documents\\Uni Assignments\\Modern C++",
+      "path": "/",
+      "command": ["{python}", "{folder}\\study_server.py", "--no-open"],
+      "auto": true
+    },
+    {
+      "id": "persona",
+      "name": "Persona",
+      "port": 8899,
+      "folder": "C:\\Users\\behro\\Documents\\life-dashboard\\persona",
+      "path": "/",
+      "command": ["{python}", "{folder}\\server.py", "--no-open"],
+      "auto": true
+    },
+    {
+      "id": "subtitle",
+      "name": "Subtitle Studio",
+      "port": 8731,
+      "folder": "C:\\Users\\behro\\tools\\subtitle-studio",
+      "path": "/",
+      "command": ["{python}", "{folder}\\app.py", "{port}"],
+      "auto": false
+    },
+    {
+      "id": "farsi-posts",
+      "name": "farsi-posts",
+      "port": 8791,
+      "folder": "C:\\Users\\behro\\Documents\\farsi-posts",
+      "path": "/",
+      "command": ["{python}", "-m", "http.server", "{port}", "--bind", "127.0.0.1", "--directory", "{folder}"],
+      "auto": true
+    },
+    {
+      "id": "golf-on-mars",
+      "name": "Golf on Mars",
+      "port": 8730,
+      "folder": "C:\\Users\\behro\\decompiles\\golf-on-mars",
+      "path": "/README.md",
+      "command": ["{python}", "-m", "http.server", "{port}", "--bind", "127.0.0.1", "--directory", "{folder}"],
+      "auto": true
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
 <title>Atlas</title>
 <style>
   :root {
@@ -66,6 +67,7 @@
   .dot.work { background: var(--work); animation: pulse 1.6s ease-in-out infinite; }
   .dot.needs { background: var(--needs); animation: pulse 1s ease-in-out infinite; }
   .dot.fail { background: var(--fail); animation: pulse 1s ease-in-out infinite; }
+  .dot.done { background: var(--done); }
   @keyframes pulse { 50% { opacity: .3; } }
 
   .banner {
@@ -87,6 +89,40 @@
   button:hover { border-color: var(--dim); }
   button:disabled { opacity: .5; cursor: default; }
   button.primary { border-color: var(--work); color: var(--work); }
+
+  .servers { display: flex; flex-direction: column; gap: 8px; padding: 16px 16px 0; max-width: 1200px; }
+  .servers[hidden] { display: none; }
+  .servers-head { display: flex; align-items: baseline; gap: 10px; padding: 0 2px; }
+  .servers-name {
+    font-size: 11px; font-weight: 700; letter-spacing: .13em;
+    text-transform: uppercase; color: var(--dim);
+  }
+  .servers[data-down="1"] .servers-name { color: var(--needs); }
+  .servers-meta { margin-left: auto; font-size: 11px; color: var(--faint); }
+  .servers-body {
+    display: flex; flex-wrap: wrap; gap: 6px;
+    border: 1px solid var(--line); border-radius: 10px;
+    background: var(--panel); padding: 8px;
+  }
+  .pill {
+    display: inline-flex; align-items: stretch; gap: 1px;
+    border: 1px solid var(--line); border-radius: 999px;
+    background: var(--panel-2); overflow: hidden;
+  }
+  .pill:hover { border-color: var(--dim); }
+  .pill .go {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 4px 8px 4px 10px; border: 0; border-radius: 0;
+    background: transparent; font-size: 12.5px; color: var(--text);
+  }
+  .pill .go:hover { background: var(--panel); border: 0; }
+  .pill .port { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .pill .why { color: var(--needs); font-size: 11.5px; }
+  .pill .stop {
+    padding: 4px 9px; font-size: 11px; color: var(--faint);
+    border: 0; border-left: 1px solid var(--line); border-radius: 0; background: transparent;
+  }
+  .pill .stop:hover { color: var(--fail); }
 
   main { display: grid; gap: 22px; padding: 16px; max-width: 1200px; }
   .empty { color: var(--faint); font-size: 13px; padding: 4px 0; }
@@ -195,6 +231,14 @@
   <button id="btn-restart-server">Restart OpenCode</button>
   <button id="btn-restart-board">Restart board</button>
 </div>
+
+<section class="servers" id="servers" hidden>
+  <div class="servers-head">
+    <span class="servers-name">Servers</span>
+    <span class="servers-meta" id="servers-meta"></span>
+  </div>
+  <div class="servers-body" id="servers-body"></div>
+</section>
 
 <main id="board"></main>
 <script>
@@ -788,6 +832,116 @@ async function control(path, label) {
   }
 }
 
+// ---------- servers ----------
+
+// The registry in servers.json, painted as pills. Read from the board itself,
+// not from the OpenCode server, so the panel still works when the server is down
+// and when what it is reporting on is the reason.
+const SERVERS_POLL = 6000;
+let serversBusy = false;
+
+function pill(row) {
+  const box = document.createElement("div");
+  box.className = "pill";
+  box.dataset.state = row.state;
+
+  const go = document.createElement("button");
+  go.className = "go";
+  go.title = row.detail ? row.name + " · " + row.detail : row.url;
+
+  const dot = document.createElement("span");
+  dot.className = "dot " + (row.state === "up" ? "done" : row.state === "down" ? "" : "needs");
+  go.appendChild(dot);
+
+  const label = document.createElement("span");
+  label.textContent = row.name;
+  go.appendChild(label);
+
+  const port = document.createElement("span");
+  port.className = "port";
+  port.textContent = ":" + row.port;
+  go.appendChild(port);
+
+  // Only a failure needs words. A healthy pill is a name, a port, and a dot.
+  if (row.state !== "up" && row.detail) {
+    const why = document.createElement("span");
+    why.className = "why";
+    why.textContent = row.detail;
+    go.appendChild(why);
+  }
+
+  if (row.can.open) {
+    go.addEventListener("click", () => window.open(row.url, "_blank"));
+  } else if (row.can.start) {
+    go.addEventListener("click", () => act(row.id, "start", go));
+  } else {
+    go.style.cursor = "default";
+  }
+  box.appendChild(go);
+
+  if (row.can.stop) {
+    const stop = document.createElement("button");
+    stop.className = "stop";
+    stop.textContent = "stop";
+    stop.title = "Stop what holds port " + row.port;
+    stop.addEventListener("click", event => {
+      event.stopPropagation();
+      act(row.id, "stop", stop);
+    });
+    box.appendChild(stop);
+  }
+  return box;
+}
+
+async function act(id, what, button) {
+  const text = button.textContent;
+  button.disabled = true;
+  button.textContent = what === "start" ? "starting…" : "stopping…";
+  try {
+    const res = await fetch("/servers/" + what, {
+      method: "POST",
+      headers: { "x-atlas": "1", "content-type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    const body = await res.json().catch(() => ({}));
+    button.textContent = body.ok === false ? "failed" : what === "start" ? "started" : "stopped";
+  } catch {
+    button.textContent = "the board is down";
+  }
+  setTimeout(() => { button.disabled = false; button.textContent = text; }, 2500);
+  setTimeout(pollServers, 400);
+  setTimeout(pollServers, 1600);
+}
+
+async function pollServers() {
+  if (serversBusy) return;
+  serversBusy = true;
+  const holder = document.getElementById("servers");
+  const body = document.getElementById("servers-body");
+  try {
+    const res = await fetch("/servers/status", { headers: { accept: "application/json" }, cache: "no-store" });
+    if (!res.ok) throw new Error("status " + res.status);
+    const data = await res.json();
+    if (!data.servers || !data.servers.length) {
+      // No registry entries: the panel has nothing to say, so it stays out of the way.
+      holder.hidden = true;
+      return;
+    }
+    holder.hidden = false;
+    holder.dataset.down = data.servers.some(s => s.state !== "up") ? "1" : "0";
+    body.textContent = "";
+    for (const row of data.servers) body.appendChild(pill(row));
+    const problems = data.problems || [];
+    const down = data.servers.filter(s => s.state !== "up").length;
+    document.getElementById("servers-meta").textContent =
+      problems.length ? problems[0].text : down ? down + " not up" : "";
+  } catch {
+    // The board itself is gone; the banner above already says so.
+  } finally {
+    serversBusy = false;
+  }
+}
+
 // ---------- loop ----------
 
 async function poll() {
@@ -824,6 +978,8 @@ document.getElementById("btn-restart-board").addEventListener("click", () => con
 
 restore();
 paint(null, true);
+pollServers();
+setInterval(pollServers, SERVERS_POLL);
 poll();
 setInterval(poll, POLL);
 </script>

@@ -1,3 +1,9 @@
 atlas.log
 atlas.log.1
 ensure.vbs
+servers.state.json
+servers.state.json.tmp
+logs/
+
+__pycache__/
+servers.json.bak
