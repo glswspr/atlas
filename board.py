@@ -238,6 +238,49 @@ def inspect_dirs(dirs):
     return out
 
 
+TOPICS = os.environ.get("ATLAS_TOPICS") or os.path.join(HERE, "topics.json")
+
+
+def set_topic(folder, topic):
+    """Write a manual topic for one folder into topics.json.
+
+    The rules stay the default; this map beats them, so a workspace can be moved
+    by hand and stay where it is put. An empty topic removes the entry."""
+    folder = (folder or "").strip()
+    topic = (topic or "").strip()
+    if not folder:
+        return False, "no folder given"
+    if len(topic) > 40:
+        return False, "that topic name is too long"
+
+    try:
+        with open(TOPICS, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        data = {"fallback": "Other", "topics": []}
+
+    folders = data.get("folders")
+    if not isinstance(folders, dict):
+        folders = {}
+    if topic:
+        folders[folder] = topic
+    else:
+        # Drop any spelling of the same path, since Windows paths vary in case.
+        for key in [k for k in folders if k.lower() == folder.lower()]:
+            folders.pop(key, None)
+    data["folders"] = folders
+
+    try:
+        with open(TOPICS, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+    except OSError as error:
+        return False, str(error)[:200]
+
+    log("topic: %s -> %s" % (folder, topic or "(rules)"))
+    return True, topic or "rules"
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "atlas"
@@ -291,6 +334,15 @@ class Handler(BaseHTTPRequestHandler):
                 body = {}
             dirs = body.get("dirs") or []
             self.reply(200, json.dumps({"data": inspect_dirs(dirs)}).encode(), "application/json")
+            return
+
+        if self.path == "/local/topic":
+            try:
+                body = json.loads(payload or b"{}")
+            except ValueError:
+                body = {}
+            ok, message = set_topic(body.get("dir"), body.get("topic"))
+            self.reply(200 if ok else 400, json.dumps({"ok": ok, "message": message}).encode(), "application/json")
             return
 
         if self.path == "/control/restart-server":
@@ -357,8 +409,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def static(self):
         name = "index.html" if self.path in ("/", "") else self.path.lstrip("/").split("?")[0]
-        path = os.path.join(HERE, name)
-        if not os.path.abspath(path).startswith(HERE) or not os.path.isfile(path):
+        path = TOPICS if name == "topics.json" else os.path.join(HERE, name)
+        allowed = path == TOPICS or os.path.abspath(path).startswith(HERE)
+        if not allowed or not os.path.isfile(path):
             self.reply(404, b"not found", "text/plain")
             return
         with open(path, "rb") as handle:

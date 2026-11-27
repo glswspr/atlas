@@ -37,17 +37,27 @@ list. A project appears once its folder still exists.
 
 ## Topics
 
-`topics.json` maps a folder to a topic. The first matching rule wins; a folder
-that matches nothing takes `fallback`.
+`topics.json` holds three things: `topics` (the rules), `ignore` (folders never
+shown), and `folders` (manual moves). The first matching rule wins; a folder that
+matches nothing takes `fallback`.
 
 ```json
 { "name": "Study", "match": ["Documents\\Uni Assignments"] }
 ```
 
-`match` entries are case-insensitive fragments of the full folder path. Edit the
-file and the page picks it up on its next poll. Worktrees do not resolve to their
-parent repository automatically: list the worktree path on the same topic as its
-project (`Documents\\worktrees\\echo-eden` under Games).
+`match` entries are case-insensitive fragments of the full folder path.
+
+## Moving a workspace
+
+Two ways, both saved to the `folders` map in `topics.json` and applied on the
+next poll:
+
+- drag the workspace header onto another topic heading;
+- press the `⇄` beside the workspace name and pick the topic.
+
+Choosing the topic it is already in changes nothing. `folders` beats the rules,
+so a move survives a restart; deleting the entry there returns the workspace to
+its rule.
 
 The header shows sessions working, sessions needing you, today's cost and
 today's tokens.

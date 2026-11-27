@@ -78,12 +78,15 @@ class BoardTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.mkdtemp()
         cls.service = write_service(cls.temp)
+        cls.topics = os.path.join(cls.temp, "topics.json")
+        with open(cls.topics, "w", encoding="utf-8") as handle:
+            json.dump({"fallback": "Other", "topics": [{"name": "Code", "match": ["github"]}]}, handle)
         os.environ["ATLAS_STATE"] = cls.service
         cls.upstream = start_upstream()
         cls.board = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "board.py"), "--port", str(PORT), "--idle", "600"],
             cwd=HERE,
-            env={**os.environ, "ATLAS_STATE": cls.service},
+            env={**os.environ, "ATLAS_STATE": cls.service, "ATLAS_TOPICS": cls.topics},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -175,6 +178,31 @@ class BoardTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(request, timeout=6)
         self.assertEqual(caught.exception.code, 403)
+
+    def test_move_a_workspace_between_topics(self):
+        body = json.dumps({"dir": "C:\\some\\workspace", "topic": "Media"}).encode()
+        request = urllib.request.Request(
+            BOARD + "/local/topic", data=body, method="POST",
+            headers={"content-type": "application/json", "x-atlas": "1"},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            self.assertTrue(json.load(response)["ok"])
+
+        with urllib.request.urlopen(BOARD + "/topics.json", timeout=10) as response:
+            saved = json.load(response)
+        self.assertEqual(saved["folders"]["C:\\some\\workspace"], "Media")
+
+        # An empty topic drops the override, so the rules take over again.
+        body = json.dumps({"dir": "C:\\some\\workspace", "topic": ""}).encode()
+        request = urllib.request.Request(
+            BOARD + "/local/topic", data=body, method="POST",
+            headers={"content-type": "application/json", "x-atlas": "1"},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            self.assertTrue(json.load(response)["ok"])
+        with urllib.request.urlopen(BOARD + "/topics.json", timeout=10) as response:
+            saved = json.load(response)
+        self.assertNotIn("C:\\some\\workspace", saved.get("folders", {}))
 
     def test_zz_board_exits_when_the_page_stops_asking(self):
         # A second board with a 4 second idle window; asking it nothing must end it.
