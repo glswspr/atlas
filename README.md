@@ -96,9 +96,11 @@ button and the probe request; `auto` means the task starts it at login.
 `self: true` marks the board, which reports itself as up and is never started or
 stopped from the panel.
 
-The panel shows one pill per entry: dot, name, port. Green is up. Click a pill to
-open it, or to start it when it is down. A pill that is not up says why in its own
-words, and every pill carries a `stop` beside it.
+The panel shows one pill per entry: dot, name, port, and a reason when it is not
+up. Green means the port answers HTTP; grey means nothing is there; amber means
+something holds the port but does not answer. Click the name to open it, or to
+start it when it is down. `stop` sits beside the name on every entry that has
+something to stop.
 
 Four states, because they need four different answers:
 
