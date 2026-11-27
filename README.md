@@ -12,10 +12,14 @@ Topics first, then the workspaces inside each topic:
 
 | Level | Content |
 |---|---|
+| Server | one pill per entry in `servers.json`: dot, name, port, a reason when it is not up |
 | Topic | Study, Games, Life, Code, Tools, Media — a heading with counts and a fold button |
 | Folder | the folder name, its full path, working count, needs-you count, session count |
 | Session | title, state (`working`, `needs you`, `failed`), elapsed time, cost, the last line it wrote |
 | Task | the newest `todowrite` list of that session, in progress first, done struck through |
+
+A server that is not up is the first thing on the page, because a dead link costs
+more than a closed topic.
 
 Order at every level: something waiting on you, then work running, then most
 recent activity. A topic with nothing running starts folded, so the page opens on
@@ -132,7 +136,8 @@ python servers.py --stop study
 
 Each server writes its own log under `logs/`, so a failure that only printed to a
 window nobody saw is still readable. `logs/servers.log` holds the starts, the stops
-and the failures.
+and the failures. A port is asked for an HTTP answer at most every 25 seconds,
+because every request lands in that server's log; a closed port is noticed at once.
 
 ## When the server is down
 

@@ -46,12 +46,14 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 WAIT_TIMEOUT = 0x102
 
 PROBE_TIMEOUT = 1.5
+PROBE_EVERY = 25
 STATUS_TTL = 1.5
 GIVE_UP_AFTER = 3
 GIVE_UP_WINDOW = 600
 
 _lock = threading.Lock()
-_cache = {"at": 0.0, "data": None}
+_cache = {"at": 0.0, "data": None, "stamp": None}
+_probe_cache = {}
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 
@@ -373,12 +375,26 @@ def http_answers(port, path="/", timeout=PROBE_TIMEOUT):
             pass
 
 
-def probe(entry):
+def probe(entry, deep=False):
     if entry["self"]:
         return {"reach": True, "http": True, "status": 200}
     if not port_open(entry["port"]):
+        # A closed port is final: no request is sent, so nothing is written to
+        # any server's log.
+        _probe_cache.pop(entry["id"], None)
         return {"reach": False, "http": False, "status": 0}
+
+    # A port that answered recently is asked again only every PROBE_EVERY
+    # seconds. Each request lands in that server's own log, and the panel polls
+    # every six seconds, so asking every time would bury the log in HEAD lines.
+    # A port that stops listening is still noticed at once, above. `deep` skips
+    # the cache, which is what a start or an ensure checks before it decides.
+    hit = _probe_cache.get(entry["id"])
+    if hit and not deep and time.time() - hit["at"] < PROBE_EVERY:
+        return {"reach": True, "http": hit["http"], "status": hit["status"]}
+
     answered, status = http_answers(entry["port"], entry["path"])
+    _probe_cache[entry["id"]] = {"at": time.time(), "http": answered, "status": status}
     return {"reach": True, "http": answered, "status": status}
 
 
@@ -463,10 +479,29 @@ def describe(entry, probe_result, listeners, state):
     return row
 
 
-def snapshot(fresh=False):
-    """The whole board: every entry, probed in parallel, with registry problems."""
+def registry_stamp():
+    """The registry file's modification time and size. A cache that was built
+    from a different file must not answer for the new one."""
+    try:
+        info = os.stat(REGISTRY)
+        return (round(info.st_mtime, 3), info.st_size)
+    except OSError:
+        return ("missing", 0)
+
+
+def snapshot(fresh=False, deep=False):
+    """The whole board: every entry, probed in parallel, with registry problems.
+
+    `deep` asks every listening port for a real answer, which start and ensure
+    need before they decide that nothing is running."""
+    stamp = registry_stamp()
     with _lock:
-        if not fresh and _cache["data"] and time.time() - _cache["at"] < STATUS_TTL:
+        usable = (
+            not fresh and not deep and _cache["data"]
+            and time.time() - _cache["at"] < STATUS_TTL
+            and _cache["stamp"] == stamp
+        )
+        if usable:
             return dict(_cache["data"], cached=round(time.time() - _cache["at"], 1))
 
     entries, problems = load_registry()
@@ -475,7 +510,7 @@ def snapshot(fresh=False):
 
     if entries:
         with ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
-            probes = list(pool.map(probe, entries))
+            probes = list(pool.map(lambda entry: probe(entry, deep), entries))
     else:
         probes = []
 
@@ -484,6 +519,7 @@ def snapshot(fresh=False):
     with _lock:
         _cache["at"] = time.time()
         _cache["data"] = data
+        _cache["stamp"] = stamp
     return dict(data, cached=0)
 
 
@@ -491,6 +527,8 @@ def forget_cache():
     with _lock:
         _cache["at"] = 0.0
         _cache["data"] = None
+        _cache["stamp"] = None
+    _probe_cache.clear()
 
 
 # --------------------------------------------------------------- actions
@@ -615,7 +653,7 @@ def ensure(timeout=12):
     except OSError:
         pass
 
-    data = snapshot(fresh=True)
+    data = snapshot(fresh=True, deep=True)
     started, failed, skipped = [], [], []
     for row in data["servers"]:
         if not row["auto"] or row["self"]:
@@ -660,7 +698,7 @@ def ensure(timeout=12):
 # --------------------------------------------------------------- command line
 
 def print_status():
-    data = snapshot(fresh=True)
+    data = snapshot(fresh=True, deep=True)
     width = max([len(row["name"]) for row in data["servers"]] or [8])
     for row in data["servers"]:
         detail = ("  " + row["detail"]) if row["detail"] else ""

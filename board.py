@@ -262,11 +262,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.proxy()
                 return
             if self.path.startswith("/servers/status"):
-                try:
-                    body = json.dumps(servers.snapshot(fresh=True))
-                except ValueError as error:
-                    body = json.dumps({"checked": time.time(), "servers": [], "problems": [{"kind": "registry", "text": str(error)}]})
-                self.reply(200, body.encode(), "application/json")
+                self.status()
                 return
             self.static()
         except (BrokenPipeError, ConnectionResetError):
@@ -324,6 +320,16 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         self.reply(404, b'{"error":"unknown control"}', "application/json")
+
+    def status(self):
+        try:
+            body = json.dumps(servers.snapshot())
+        except ValueError as error:
+            body = json.dumps({
+                "checked": time.time(), "servers": [],
+                "problems": [{"kind": "registry", "text": str(error)}],
+            })
+        self.reply(200, body.encode(), "application/json")
 
     def act(self, payload, action):
         """Run a start or stop for the id named in the request body."""
