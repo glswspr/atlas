@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Atlas</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #12161b;
+    --panel-2: #171c22;
+    --line: #232a33;
+    --text: #e8edf3;
+    --dim: #8b98a6;
+    --faint: #5c6875;
+    --work: #4c8dff;
+    --needs: #e0a02a;
+    --done: #3fb950;
+    --fail: #e5534b;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --panel-2: #f0f2f5;
+      --line: #dfe3e8;
+      --text: #14181d;
+      --dim: #5f6b78;
+      --faint: #93a0ad;
+      --work: #2f6fdc;
+      --needs: #b57500;
+      --done: #1a7f37;
+      --fail: #c0392b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+    z-index: 10;
+    flex-wrap: wrap;
+  }
+  h1 { margin: 0; font-size: 15px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+  .chips { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; min-width: 0; }
+  .chip {
+    display: flex; align-items: center; gap: 7px;
+    padding: 4px 11px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    font-size: 12px; color: var(--dim); white-space: nowrap;
+  }
+  .chip b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .dot.work { background: var(--work); animation: pulse 1.6s ease-in-out infinite; }
+  .dot.needs { background: var(--needs); animation: pulse 1s ease-in-out infinite; }
+  .dot.fail { background: var(--fail); animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  .banner {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    margin: 0; padding: 9px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+    font-size: 12.5px; color: var(--dim);
+  }
+  .banner[hidden] { display: none; }
+  .banner[data-tone="down"] { background: color-mix(in srgb, var(--fail) 12%, var(--bg)); border-bottom-color: var(--fail); }
+  .banner b { color: var(--text); font-weight: 600; }
+  .banner .grow { flex: 1 1 240px; }
+  button {
+    font: inherit; font-size: 12px; cursor: pointer;
+    padding: 5px 11px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  }
+  button:hover { border-color: var(--dim); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { border-color: var(--work); color: var(--work); }
+
+  main { display: grid; gap: 14px; padding: 16px; max-width: 1200px; }
+  .empty { color: var(--faint); font-size: 13px; padding: 4px 0; }
+
+  .tree {
+    border: 1px solid var(--line); border-radius: 10px;
+    background: var(--panel); overflow: hidden;
+  }
+  .tree[data-needs="1"] { border-color: var(--needs); }
+  .tree-head {
+    display: flex; align-items: center; gap: 9px;
+    padding: 9px 13px; border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+  }
+  .tree-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+  .tree-folder { color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .tree-meta { margin-left: auto; display: flex; gap: 10px; color: var(--faint); font-size: 11px; white-space: nowrap; flex: none; }
+  .tree-meta .w { color: var(--work); }
+  .tree-meta .n { color: var(--needs); }
+
+  .row {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 5px 13px; cursor: pointer;
+  }
+  .row:hover { background: var(--panel-2); }
+  .twig {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    color: var(--faint); white-space: pre; flex: none; font-size: 12px;
+    line-height: 1.55;
+  }
+  .node { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+  .node-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .label { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row[data-state="needs"] .label { color: var(--needs); }
+  .row[data-state="failed"] .label { color: var(--fail); }
+  .node-meta { margin-left: auto; display: flex; gap: 9px; font-size: 11px; color: var(--faint); white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
+  .node-meta .st { text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+  .row[data-state="working"] .st { color: var(--work); }
+  .row[data-state="needs"] .st { color: var(--needs); }
+  .row[data-state="failed"] .st { color: var(--fail); }
+  .row[data-state="done"] .st { color: var(--done); }
+  .under { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .task { display: flex; gap: 8px; padding: 2px 13px; font-size: 12.5px; color: var(--dim); }
+  .task .label { font-size: 12.5px; white-space: normal; font-weight: 400; }
+  .task[data-s="in_progress"] { color: var(--text); }
+  .task[data-s="in_progress"] .label { font-weight: 600; }
+  .task[data-s="completed"] { color: var(--faint); }
+  .task[data-s="completed"] .label { text-decoration: line-through; }
+
+  .more { padding: 5px 13px 9px; font-size: 11.5px; color: var(--faint); }
+
+  @media (max-width: 520px) {
+    main { padding: 12px; gap: 12px; }
+    header { gap: 8px; }
+    h1 { width: 100%; }
+    .chips { margin-left: 0; width: 100%; gap: 6px; }
+    .chip { font-size: 11px; padding: 3px 9px; }
+    .node-meta .st { display: none; }
+    .tree-folder { display: none; }
+    .banner { font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Atlas</h1>
+  <div class="chips">
+    <span class="chip" id="chip-live"><span class="dot" id="dot-live"></span>Working <b id="n-working">0</b></span>
+    <span class="chip" id="chip-needs"><span class="dot needs"></span>Needs you <b id="n-needs">0</b></span>
+    <span class="chip">Today <b id="n-cost">$0.00</b></span>
+    <span class="chip">Tokens <b id="n-tokens">0</b></span>
+  </div>
+</header>
+
+<div class="banner" id="banner" hidden>
+  <span id="banner-text"></span>
+  <span class="grow"></span>
+  <button id="btn-retry" class="primary">Check again</button>
+  <button id="btn-restart-server">Restart OpenCode</button>
+  <button id="btn-restart-board">Restart board</button>
+</div>
+
+<main id="board"></main>
+<script>
+const STORE = "atlas:model";
+const POLL = 3000;
+const IDLE_LIMIT = 6;
+
+const cache = new Map();   // sessionID -> { at, todos, doing }
+let model = null;          // last painted model
+let failing = null;        // null | "server" | "board"
+let busy = false;
+
+// ---------- reading ----------
+
+async function get(path) {
+  const res = await fetch(path, { headers: { accept: "application/json" }, cache: "no-store" });
+  if (!res.ok) {
+    const error = new Error(res.status === 502 ? "server" : "http " + res.status);
+    error.kind = res.status === 502 ? "server" : "http";
+    throw error;
+  }
+  return (await res.json()).data;
+}
+
+// Throwaway sessions live under the temp folder. They are agent tests, not work.
+function transient(session) {
+  const dir = session.location?.directory || "";
+  return /[\\/]Temp[\\/]/i.test(dir) || /^te-side-/.test(session.title || "");
+}
+
+function sessionURL(id) {
+  return "http://127.0.0.1:28894/server/" + btoa("http://127.0.0.1:28894").replace(/=+$/, "") + "/session/" + id;
+}
+
+function escapeHTML(text) {
+  return String(text).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function elapsed(ms) {
+  if (!ms) return "";
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) return Math.floor(s / 3600) + "h";
+  return Math.floor(s / 86400) + "d";
+}
+
+function clock(ms) {
+  const d = new Date(ms);
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+
+async function newestTodos(sessionID) {
+  const res = await fetch("/api/session/" + sessionID + "/message?limit=200", { headers: { accept: "application/json" }, cache: "no-store" });
+  if (!res.ok) throw new Error("message " + res.status);
+  const body = await res.json();
+  // The list arrives newest first, so the first todowrite is the current one.
+  for (const message of body.data || []) {
+    for (const part of message.content || []) {
+      if (part && part.type === "tool" && part.name === "todowrite" && part.state?.input?.todos) return part.state.input.todos;
+    }
+  }
+  return undefined;
+}
+
+async function details(session) {
+  const now = Date.now();
+  const hit = cache.get(session.id) || {};
+  if (now - (hit.at || 0) < 15000) return hit;
+
+  let todos = hit.todos;
+  try { todos = await newestTodos(session.id); } catch {}
+
+  let text, tool;
+  try {
+    const res = await fetch("/api/session/" + session.id + "/message?limit=8", { headers: { accept: "application/json" }, cache: "no-store" });
+    const body = await res.json();
+    for (const message of body.data || []) {
+      for (const part of message.content || []) {
+        if (!part) continue;
+        if (part.type === "tool" && !tool) tool = part.name;
+        if (part.type === "text" && part.text && !text) text = part.text;
+      }
+    }
+  } catch {}
+
+  const entry = { at: now, todos, doing: (text || tool || "").replace(/\s+/g, " ").trim() };
+  cache.set(session.id, entry);
+  return entry;
+}
+
+// ---------- the model the page paints ----------
+
+function stateOf(session, running, needs) {
+  if (needs.has(session.id)) return "needs";
+  if (running.has(session.id)) return "working";
+  if (session.outcome === "failed") return "failed";
+  return "idle";
+}
+
+async function build() {
+  const [sessions, active, permissions, forms] = await Promise.all([
+    get("/api/session"),
+    get("/api/session/active").catch(() => ({})),
+    get("/api/permission/request").catch(() => []),
+    get("/api/form").catch(() => []),
+  ]);
+
+  const running = new Set(Object.keys(active || {}));
+  const needs = new Map();
+  for (const r of permissions || []) needs.set(r.sessionID, "permission");
+  for (const f of forms || []) needs.set(f.sessionID, "form");
+
+  const all = (sessions || []).filter(s => !transient(s));
+
+  const interesting = all.filter(s =>
+    running.has(s.id) || needs.has(s.id) || (s.time?.updated || 0) > Date.now() - 30 * 60000);
+  const infos = new Map(await Promise.all(interesting.map(async s => [s.id, await details(s)])));
+  const info = {};
+  for (const [id, value] of infos) info[id] = { todos: value.todos || null, doing: value.doing || "" };
+
+  const groups = new Map();
+  for (const session of all) {
+    const dir = session.location?.directory || "";
+    const parts = dir.split(/[\\/]/).filter(Boolean);
+    const space = dir ? { key: dir, name: parts[parts.length - 1] || dir, folder: dir } : { key: "", name: "No folder", folder: "" };
+    if (!groups.has(space.key)) groups.set(space.key, { ...space, sessions: [] });
+    groups.get(space.key).sessions.push({
+      id: session.id,
+      title: session.title || "Untitled session",
+      state: stateOf(session, running, needs),
+      busy: session.time?.busy || 0,
+      updated: session.time?.updated || 0,
+      cost: session.cost || 0,
+      tokens: (session.tokens?.input || 0) + (session.tokens?.output || 0),
+    });
+  }
+
+  const rank = s => s.state === "needs" ? 0 : s.state === "working" ? 1 : 2;
+  const listed = [];
+  for (const group of groups.values()) {
+    group.sessions.sort((a, b) => rank(a) - rank(b) || b.updated - a.updated);
+    group.needs = group.sessions.filter(s => s.state === "needs").length;
+    group.working = group.sessions.filter(s => s.state === "working").length;
+    group.liveCount = group.sessions.filter(s => rank(s) < 2).length;
+    group.latest = group.sessions[0]?.updated || 0;
+    listed.push(group);
+  }
+  listed.sort((a, b) => (b.needs - a.needs) || (b.working - a.working) || (b.latest - a.latest));
+
+  const day = all.filter(s => (s.time?.updated || 0) > Date.now() - 864e5);
+  return {
+    at: Date.now(),
+    working: all.filter(s => running.has(s.id) || needs.has(s.id)).length,
+    needs: needs.size,
+    cost: day.reduce((sum, s) => sum + (s.cost || 0), 0),
+    tokens: day.reduce((sum, s) => sum + (s.tokens?.input || 0) + (s.tokens?.output || 0), 0),
+    groups: listed.map(g => ({
+      name: g.name, folder: g.folder, needs: g.needs, working: g.working, latest: g.latest,
+      sessions: g.sessions.slice(0, IDLE_LIMIT + g.liveCount),
+      more: Math.max(0, g.sessions.length - (IDLE_LIMIT + g.liveCount)),
+      info,
+    })),
+  };
+}
+
+// ---------- painting ----------
+
+function shortCount(n) {
+  return n > 1e6 ? (n / 1e6).toFixed(1) + "M" : n > 1e3 ? Math.round(n / 1e3) + "k" : String(n);
+}
+
+function money(v) {
+  return v ? "$" + v.toFixed(v < 1 ? 3 : 2) : "";
+}
+
+function sessionRow(session, info, lastNode) {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.dataset.state = session.state;
+  row.addEventListener("click", () => window.open(sessionURL(session.id), "_blank"));
+
+  const twig = document.createElement("span");
+  twig.className = "twig";
+  twig.textContent = lastNode ? "└─ " : "├─ ";
+  row.appendChild(twig);
+
+  const node = document.createElement("div");
+  node.className = "node";
+  const line = document.createElement("div");
+  line.className = "node-line";
+
+  const label = document.createElement("span");
+  label.className = "label";
+  label.textContent = session.title;
+  line.appendChild(label);
+
+  const meta = document.createElement("span");
+  meta.className = "node-meta";
+  const bits = [];
+  if (session.state === "needs") bits.push('<span class="st">needs you</span>');
+  else if (session.state === "working") bits.push('<span class="st">working</span>');
+  else if (session.state === "failed") bits.push('<span class="st">failed</span>');
+  if (session.busy) bits.push("<span>" + elapsed(session.busy) + "</span>");
+  else if (session.updated) bits.push("<span>" + elapsed(session.updated) + " ago</span>");
+  if (session.cost) bits.push("<span>" + money(session.cost) + "</span>");
+  meta.innerHTML = bits.join("");
+  line.appendChild(meta);
+
+  node.appendChild(line);
+  if (!info?.todos?.length && info?.doing) {
+    const under = document.createElement("div");
+    under.className = "under";
+    under.textContent = info.doing.slice(0, 120);
+    node.appendChild(under);
+  }
+  row.appendChild(node);
+  return row;
+}
+
+function taskRows(session, info, lastNode) {
+  const rows = [];
+  const order = { in_progress: 0, pending: 1, completed: 2 };
+  const sorted = [...info.todos].sort((a, b) => (order[a.status] ?? 1) - (order[b.status] ?? 1));
+  sorted.forEach((task, index) => {
+    const row = document.createElement("div");
+    row.className = "task";
+    row.dataset.s = task.status;
+
+    const twig = document.createElement("span");
+    twig.className = "twig";
+    twig.textContent = (lastNode ? "   " : "│  ") + (index === sorted.length - 1 ? "└─ " : "├─ ");
+    row.appendChild(twig);
+
+    const label = document.createElement("span");
+    label.className = "label";
+    label.textContent = task.content;
+    row.appendChild(label);
+    rows.push(row);
+  });
+  return rows;
+}
+
+function tree(group, info) {
+  const box = document.createElement("section");
+  box.className = "tree";
+  box.dataset.needs = group.needs ? "1" : "0";
+
+  const head = document.createElement("div");
+  head.className = "tree-head";
+  head.innerHTML =
+    '<span class="tree-name">' + escapeHTML(group.name) + "</span>" +
+    (group.folder && group.folder !== group.name ? '<span class="tree-folder">' + escapeHTML(group.folder) + "</span>" : "") +
+    '<span class="tree-meta">' +
+      (group.working ? '<span class="w">' + group.working + " working</span>" : "") +
+      (group.needs ? '<span class="n">' + group.needs + " needs you</span>" : "") +
+      "<span>" + group.sessions.length + (group.sessions.length === 1 ? " session" : " sessions") + "</span>" +
+    "</span>";
+  box.appendChild(head);
+
+  group.sessions.forEach((session, index) => {
+    const detail = info[session.id];
+    const lastNode = index === group.sessions.length - 1 && !group.more;
+    box.appendChild(sessionRow(session, detail, lastNode && !detail?.todos?.length));
+    if (detail?.todos?.length) {
+      for (const row of taskRows(session, detail, lastNode)) box.appendChild(row);
+    }
+  });
+
+  if (group.more) {
+    const more = document.createElement("div");
+    more.className = "more";
+    more.textContent = "+" + group.more + " more in this workspace";
+    box.appendChild(more);
+  }
+  return box;
+}
+
+function paint(data, stale) {
+  if (data) model = data;
+
+  document.getElementById("n-working").textContent = model ? model.working : 0;
+  document.getElementById("n-needs").textContent = model ? model.needs : 0;
+  document.getElementById("n-cost").textContent = model ? (money(model.cost) || "$0.00") : "$0.00";
+  document.getElementById("n-tokens").textContent = model ? shortCount(model.tokens) : "0";
+
+  const dot = document.getElementById("dot-live");
+  dot.className = "dot " + (failing ? "fail" : "work");
+
+  const board = document.getElementById("board");
+  board.textContent = "";
+  if (!model) {
+    board.innerHTML = '<div class="empty">Nothing to show yet.</div>';
+    return;
+  }
+  for (const group of model.groups) board.appendChild(tree(group, group.info || {}));
+
+  const banner = document.getElementById("banner");
+  if (!failing) {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  banner.dataset.tone = "down";
+  const age = clock(model.at);
+  document.getElementById("banner-text").innerHTML = stale
+    ? "<b>" + (failing === "board" ? "The board is not running." : "The OpenCode server is not answering.") +
+      "</b> Showing the board from " + age + ". It retries on its own."
+    : "<b>The OpenCode server is not answering.</b> Retrying.";
+}
+
+// ---------- control ----------
+
+async function control(path, label) {
+  const button = document.getElementById("btn-" + label);
+  const text = button.textContent;
+  button.disabled = true;
+  button.textContent = "Working…";
+  try {
+    const res = await fetch(path, { method: "POST", headers: { "x-atlas": "1" } });
+    const body = await res.json().catch(() => ({}));
+    button.textContent = body.ok === false ? (body.message || "Failed") : "Done";
+    setTimeout(() => { button.disabled = false; button.textContent = text; }, 4000);
+    setTimeout(poll, 1200);
+    setTimeout(poll, 4000);
+  } catch {
+    button.textContent = "The board is not running";
+    setTimeout(() => { button.disabled = false; button.textContent = text; }, 4000);
+  }
+}
+
+// ---------- loop ----------
+
+async function poll() {
+  if (busy) return;
+  busy = true;
+  try {
+    const data = await build();
+    failing = null;
+    paint(data, false);
+    try { localStorage.setItem(STORE, JSON.stringify(data)); } catch {}
+  } catch (error) {
+    if (error.kind === "http") {
+      // A board-level failure with an answer: show what we have and say so.
+      failing = "board";
+    } else {
+      failing = error.kind === "board" ? "board" : error.kind === "server" ? "server" : "board";
+    }
+    paint(null, true);
+  } finally {
+    busy = false;
+  }
+}
+
+function restore() {
+  try {
+    const raw = localStorage.getItem(STORE);
+    if (raw) model = JSON.parse(raw);
+  } catch {}
+}
+
+document.getElementById("btn-retry").addEventListener("click", poll);
+document.getElementById("btn-restart-server").addEventListener("click", () => control("/control/restart-server", "restart-server"));
+document.getElementById("btn-restart-board").addEventListener("click", () => control("/control/restart-board", "restart-board"));
+
+restore();
+paint(null, true);
+poll();
+setInterval(poll, POLL);
+</script>
+</body>
+</html>

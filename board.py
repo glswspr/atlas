@@ -1,0 +1,386 @@
+"""
+Atlas — one page that shows what is running, what it is working on, and what
+waits for you, so a pile of sessions never has to be scrolled through.
+
+The page runs at http://127.0.0.1:8897/ and reads the OpenCode server through a
+local proxy, so the browser keeps one origin and the server password never
+reaches the page.
+
+Life cycle
+    The board lives only while an Atlas window is open. The page sends a request
+    every three seconds; when they stop, the board exits after 90 seconds, so it
+    holds no memory while nobody looks at it. `--ensure` starts it only when an
+    Atlas window exists and the board is not answering, which is what the login
+    task and the Atlas shortcut call.
+
+    python board.py                 serve on 127.0.0.1:8897 until idle
+    python board.py --ensure        start only if an Atlas window needs it
+    python board.py --once          print the server health and exit
+"""
+
+import argparse
+import base64
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOG = os.path.join(HERE, "atlas.log")
+STATE = os.environ.get("ATLAS_STATE") or os.path.join(os.path.expanduser("~"), ".local", "state", "opencode", "service.json")
+FALLBACK = os.path.join(os.path.expanduser("~"), ".config", "opencode", "service.json")
+TARGET = "http://127.0.0.1:28894"
+UPSTREAM_TIMEOUT = 12
+STARTED = time.time()
+
+_lock = threading.Lock()
+_health = {"up": None, "since": None, "error": "", "checked": 0}
+_touch = {"at": time.time()}
+_restart_at = 0.0
+
+
+def log(line):
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    text = "%s %s\n" % (stamp, line)
+    try:
+        if os.path.exists(LOG) and os.path.getsize(LOG) > 1_000_000:
+            os.replace(LOG, LOG + ".1")
+        with open(LOG, "a", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError:
+        pass
+
+
+def credentials():
+    """Read the running server's URL and password. The state file names the live
+    service; the config file is the fallback for a cold start."""
+    for path in (STATE, FALLBACK):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        password = data.get("password", "")
+        url = data.get("url") or TARGET
+        if password:
+            return url, "Basic " + base64.b64encode(("opencode:" + password).encode()).decode()
+    return TARGET, ""
+
+
+def upstream_health(timeout=4):
+    url, auth = credentials()
+    request = urllib.request.Request(
+        url + "/api/session?limit=1",
+        headers={"Authorization": auth, "accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            response.read(64)
+        return True, ""
+    except urllib.error.HTTPError:
+        # Any answer, even an error page, means the server is listening.
+        return True, ""
+    except Exception as error:
+        return False, str(error)[:200]
+
+
+def set_health(up, error=""):
+    with _lock:
+        if _health["up"] != up:
+            _health["since"] = time.time()
+            log("upstream %s %s" % ("up" if up else "down", error))
+        _health["up"] = up
+        _health["error"] = error
+        _health["checked"] = time.time()
+
+
+def health():
+    with _lock:
+        return dict(_health)
+
+
+def touch():
+    with _lock:
+        _touch["at"] = time.time()
+
+
+def idle_seconds():
+    with _lock:
+        return time.time() - _touch["at"]
+
+
+def restart_server():
+    """Restart the OpenCode background server. Returns (ok, message)."""
+    global _restart_at
+    with _lock:
+        if time.time() - _restart_at < 20:
+            return False, "a restart was asked for a moment ago"
+        _restart_at = time.time()
+    log("restart: opencode service restart")
+    try:
+        done = subprocess.run(
+            ["opencode", "service", "restart"],
+            capture_output=True, text=True, timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except FileNotFoundError:
+        return False, "the opencode command was not found"
+    except subprocess.TimeoutExpired:
+        return False, "the restart did not finish in 120 seconds"
+    if done.returncode != 0:
+        message = (done.stderr or done.stdout or "").strip()[:300]
+        log("restart failed rc=%s %s" % (done.returncode, message))
+        return False, message or "the restart failed"
+    for _ in range(30):
+        up, _error = upstream_health(timeout=2)
+        set_health(up)
+        if up:
+            return True, "the server is back"
+        time.sleep(1)
+    return False, "the restart ran but the server did not answer"
+
+
+def watchdog(idle):
+    """Poll the server while a page is open, and stop the board when the page
+    goes quiet. Restarts the OpenCode server only if it stays down a minute."""
+    down_since = None
+    while True:
+        time.sleep(5)
+
+        if idle_seconds() > idle:
+            log("idle for %ds, the board is stopping" % int(idle_seconds()))
+            os._exit(0)
+
+        if idle_seconds() > 30:
+            # No page is watching. Do not spend requests on the server.
+            down_since = None
+            continue
+
+        up, error = upstream_health()
+        set_health(up, error)
+        if up:
+            down_since = None
+        elif down_since is None:
+            down_since = time.time()
+        elif time.time() - down_since > 60:
+            log("watchdog: server down for a minute, restarting")
+            restart_server()
+            down_since = time.time()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "atlas"
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        touch()
+        try:
+            if self.path == "/health":
+                # Probe live: this endpoint is what the login script and the page
+                # use to decide whether the server is there.
+                up, error = upstream_health(timeout=3)
+                set_health(up, error)
+                snapshot = health()
+                snapshot["board"] = round(time.time() - STARTED)
+                snapshot["idle"] = round(idle_seconds())
+                self.reply(200, json.dumps(snapshot).encode(), "application/json")
+                return
+            if self.path.startswith("/api/"):
+                self.proxy()
+                return
+            self.static()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:
+            log("GET %s failed\n%s" % (self.path, traceback.format_exc()[-800:]))
+            try:
+                self.reply(500, b'{"error":"the board failed on that request"}', "application/json")
+            except Exception:
+                pass
+
+    def do_POST(self):
+        touch()
+        # A custom header keeps a form on another site from reaching these.
+        if self.headers.get("x-atlas") != "1":
+            self.reply(403, b'{"error":"forbidden"}', "application/json")
+            return
+
+        length = int(self.headers.get("content-length") or 0)
+        if length:
+            self.rfile.read(length)
+
+        if self.path == "/control/restart-server":
+            ok, message = restart_server()
+            self.reply(200 if ok else 503, json.dumps({"ok": ok, "message": message}).encode(), "application/json")
+            return
+
+        if self.path == "/control/restart-board":
+            log("restart: board")
+            self.reply(200, b'{"ok":true,"message":"the board is restarting"}', "application/json")
+            threading.Timer(0.4, relaunch).start()
+            return
+
+        self.reply(404, b'{"error":"unknown control"}', "application/json")
+
+    def static(self):
+        name = "index.html" if self.path in ("/", "") else self.path.lstrip("/").split("?")[0]
+        path = os.path.join(HERE, name)
+        if not os.path.abspath(path).startswith(HERE) or not os.path.isfile(path):
+            self.reply(404, b"not found", "text/plain")
+            return
+        with open(path, "rb") as handle:
+            body = handle.read()
+        kind = "text/html; charset=utf-8" if name.endswith(".html") else "application/octet-stream"
+        self.reply(200, body, kind)
+
+    def proxy(self):
+        url, auth = credentials()
+        last = "no attempt"
+        for attempt in range(2):
+            request = urllib.request.Request(
+                url + self.path,
+                headers={"Authorization": auth, "accept": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=UPSTREAM_TIMEOUT) as upstream:
+                    body = upstream.read()
+                    set_health(True)
+                    self.reply(upstream.status, body, "application/json")
+                    return
+            except urllib.error.HTTPError as error:
+                set_health(True)
+                self.reply(error.code, error.read(), "application/json")
+                return
+            except Exception as error:
+                last = str(error)[:200]
+                set_health(False, last)
+                if attempt == 0:
+                    time.sleep(0.4)
+        self.reply(
+            502,
+            json.dumps({"error": "the OpenCode server did not answer", "detail": last}).encode(),
+            "application/json",
+        )
+
+    def reply(self, status, body, kind):
+        self.send_response(status)
+        self.send_header("content-type", kind)
+        self.send_header("content-length", str(len(body)))
+        self.send_header("cache-control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def windowless_python():
+    python = sys.executable
+    if python.lower().endswith("python.exe"):
+        candidate = python[: -len("python.exe")] + "pythonw.exe"
+        if os.path.exists(candidate):
+            return candidate
+    return python
+
+
+def relaunch():
+    """Replace this process with a fresh one, so a code change takes effect."""
+    touch()
+    subprocess.Popen(
+        [windowless_python(), os.path.abspath(__file__)],
+        cwd=HERE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
+        close_fds=True,
+    )
+    os._exit(0)
+
+
+def answering(port):
+    request = urllib.request.Request("http://127.0.0.1:%d/health" % port)
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+def atlas_window_open():
+    """True when a Chrome window is pointed at the board. That is the only thing
+    that justifies a running board."""
+    script = (
+        "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
+        "Where-Object { $_.CommandLine -like '*127.0.0.1:8897*' } | "
+        "Measure-Object | Select-Object -ExpandProperty Count"
+    )
+    try:
+        done = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return int((done.stdout or "0").strip() or 0) > 0
+    except Exception:
+        return False
+
+
+def ensure(port, idle):
+    """Start the board only when an Atlas window is open and the board is down."""
+    if answering(port):
+        return 0
+    if not atlas_window_open():
+        log("ensure: no Atlas window, nothing started")
+        return 0
+    log("ensure: an Atlas window is open with no board, starting one")
+    subprocess.Popen(
+        [windowless_python(), os.path.abspath(__file__), "--port", str(port), "--idle", str(idle)],
+        cwd=HERE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
+        close_fds=True,
+    )
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8897)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--idle", type=int, default=90, help="seconds without a page before the board exits")
+    parser.add_argument("--ensure", action="store_true", help="start only if an Atlas window needs it")
+    parser.add_argument("--once", action="store_true", help="print the server health and exit")
+    args = parser.parse_args()
+
+    if args.once:
+        up, error = upstream_health()
+        print(json.dumps({"up": up, "error": error}))
+        return 0
+
+    if args.ensure:
+        return ensure(args.port, args.idle)
+
+    if answering(args.port):
+        log("another board already answers on %d, leaving it alone" % args.port)
+        return 0
+
+    log("board starting on %s:%d, idle exit after %ds" % (args.host, args.port, args.idle))
+    threading.Thread(target=watchdog, args=(args.idle,), daemon=True).start()
+
+    ThreadingHTTPServer.allow_reuse_address = True
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server.daemon_threads = True
+    print("atlas on http://%s:%d/" % (args.host, args.port), flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    log("board stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
