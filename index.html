@@ -214,6 +214,14 @@
   .row[data-state="failed"] .st { color: var(--fail); }
   .row[data-state="done"] .st { color: var(--done); }
   .under { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tasks-toggle {
+    flex: none; padding: 0 6px; height: 17px;
+    font-size: 11px; font-weight: 600; line-height: 15px;
+    border-radius: 5px; color: var(--dim);
+    background: transparent; border-color: var(--line);
+    font-variant-numeric: tabular-nums;
+  }
+  .tasks-toggle:hover { color: var(--text); border-color: var(--dim); }
 
   .task { display: flex; gap: 8px; padding: 2px 13px; font-size: 12.5px; color: var(--dim); }
   .task .label { font-size: 12.5px; white-space: normal; font-weight: 400; }
@@ -272,6 +280,7 @@
 <script>
 const STORE = "atlas:model";
 const FOLD = "atlas:folded";
+const TASKS = "atlas:tasks";
 const POLL = 3000;
 const IDLE_LIMIT = 6;
 
@@ -280,8 +289,10 @@ let model = null;          // last painted model
 let failing = null;        // null | "server" | "board"
 let busy = false;
 let folded = new Map();    // topic name -> true when the person closed it
+let openedTasks = new Map(); // session id -> true when its task list is open
 
 try { folded = new Map(Object.entries(JSON.parse(localStorage.getItem(FOLD) || "{}"))); } catch {}
+try { openedTasks = new Map(Object.entries(JSON.parse(localStorage.getItem(TASKS) || "{}"))); } catch {}
 
 // ---------- reading ----------
 
@@ -324,25 +335,38 @@ function clock(ms) {
 }
 
 async function newestTodos(sessionID) {
-  const res = await fetch("/api/session/" + sessionID + "/message?limit=200", { headers: { accept: "application/json" }, cache: "no-store" });
-  if (!res.ok) throw new Error("message " + res.status);
-  const body = await res.json();
-  // The list arrives newest first, so the first todowrite is the current one.
-  for (const message of body.data || []) {
-    for (const part of message.content || []) {
-      if (part && part.type === "tool" && part.name === "todowrite" && part.state?.input?.todos) return part.state.input.todos;
+  let cursor;
+  // The newest page usually holds it; a long session can push it back, so walk
+  // older pages a few at a time before giving up.
+  for (let page = 0; page < 4; page++) {
+    const url = "/api/session/" + sessionID + "/message?limit=200" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
+    const res = await fetch(url, { headers: { accept: "application/json" }, cache: "no-store" });
+    if (!res.ok) throw new Error("message " + res.status);
+    const body = await res.json();
+    // The list arrives newest first, so the first todowrite is the current one.
+    for (const message of body.data || []) {
+      for (const part of message.content || []) {
+        if (part && part.type === "tool" && part.name === "todowrite" && part.state?.input?.todos) return part.state.input.todos;
+      }
     }
+    cursor = body.cursor?.next;
+    if (!cursor) break;
   }
   return undefined;
 }
 
 async function details(session) {
-  const now = Date.now();
-  const hit = cache.get(session.id) || {};
-  if (now - (hit.at || 0) < 15000) return hit;
+  const updated = session.time?.updated || 0;
+  const hit = cache.get(session.id);
+  // A task list changes only when the session changes, so an unchanged session
+  // costs nothing to repaint.
+  if (hit && hit.updated === updated) return hit;
 
-  let todos = hit.todos;
-  try { todos = await newestTodos(session.id); } catch {}
+  let todos = hit?.todos;
+  try {
+    const found = await newestTodos(session.id);
+    if (found) todos = found;
+  } catch {}
 
   let text, tool;
   try {
@@ -357,7 +381,7 @@ async function details(session) {
     }
   } catch {}
 
-  const entry = { at: now, todos, doing: (text || tool || "").replace(/\s+/g, " ").trim() };
+  const entry = { at: Date.now(), updated, todos, doing: (text || tool || "").replace(/\s+/g, " ").trim() };
   cache.set(session.id, entry);
   return entry;
 }
@@ -510,8 +534,10 @@ async function build() {
 
   const all = (sessions || []).filter(s => !transient(s));
 
-  const interesting = all.filter(s =>
-    running.has(s.id) || needs.has(s.id) || (s.time?.updated || 0) > Date.now() - 30 * 60000);
+  const interesting = all
+    .filter(s => running.has(s.id) || needs.has(s.id) || (s.time?.updated || 0) > Date.now() - 6 * 3600000)
+    .sort((a, b) => (b.time?.updated || 0) - (a.time?.updated || 0))
+    .slice(0, 20);
   const infos = new Map(await Promise.all(interesting.map(async s => [s.id, await details(s)])));
   const info = {};
   for (const [id, value] of infos) info[id] = { todos: value.todos || null, doing: value.doing || "" };
@@ -645,7 +671,7 @@ function clean(text) {
     .slice(0, 120);
 }
 
-function sessionRow(session, info, lastNode) {
+function sessionRow(session, info, lastNode, openTasks, toggleTasks) {
   const row = document.createElement("div");
   row.className = "row";
   row.dataset.state = session.state;
@@ -678,12 +704,40 @@ function sessionRow(session, info, lastNode) {
   meta.innerHTML = bits.join("");
   line.appendChild(meta);
 
+  const todos = info?.todos || [];
+  if (todos.length) {
+    row.dataset.tasksFor = session.id;
+    row.dataset.open = openTasks ? "1" : "0";
+  }
+  if (todos.length) {
+    const done = todos.filter(task => task.status === "completed").length;
+    const toggle = document.createElement("button");
+    toggle.className = "tasks-toggle";
+    toggle.textContent = (openTasks ? "▾ " : "▸ ") + done + "/" + todos.length;
+    toggle.title = openTasks ? "Hide the tasks" : "Show the tasks";
+    toggle.setAttribute("aria-expanded", openTasks ? "true" : "false");
+    toggle.addEventListener("click", event => {
+      event.stopPropagation();
+      toggleTasks(session.id);
+    });
+    line.appendChild(toggle);
+  }
+
   node.appendChild(line);
-  if (!info?.todos?.length && info?.doing) {
-    const under = document.createElement("div");
-    under.className = "under";
-    under.textContent = clean(info.doing);
-    node.appendChild(under);
+
+  // One line under the session, whether or not the list is open: when it is
+  // hidden this is what the list is doing, and when it is open the tasks speak.
+  if (!openTasks) {
+    const doing = todos.find(task => task.status === "in_progress");
+    const text = todos.length
+      ? (doing ? doing.content : todos.filter(task => task.status === "pending").length + " pending")
+      : (info?.doing ? clean(info.doing) : "");
+    if (text) {
+      const under = document.createElement("div");
+      under.className = "under";
+      under.textContent = text;
+      node.appendChild(under);
+    }
   }
   row.appendChild(node);
   return row;
@@ -791,6 +845,14 @@ function moveButton(group) {
 }
 
 function tree(group, info) {
+  const toggleTasks = sessionId => {
+    const row = document.querySelector('[data-tasks-for="' + sessionId + '"]');
+    const next = !(row && row.dataset.open === "1");
+    openedTasks.set(sessionId, next);
+    try { localStorage.setItem(TASKS, JSON.stringify(Object.fromEntries(openedTasks))); } catch {}
+    paint(null, false);
+  };
+
   const box = document.createElement("section");
   box.className = "tree";
   box.dataset.needs = group.needs ? "1" : "0";
@@ -830,9 +892,16 @@ function tree(group, info) {
 
   group.sessions.forEach((session, index) => {
     const detail = info[session.id];
+    const hasTodos = !!(detail?.todos?.length);
+    // A list is open when the person opened it, or by default while the session
+    // is live; closing a live one is remembered too.
+    const openTasks = hasTodos && (openedTasks.has(session.id)
+      ? openedTasks.get(session.id) === true
+      : (session.state === "working" || session.state === "needs"));
+    const hasChildren = openTasks;
     const lastNode = index === group.sessions.length - 1 && !group.more && !hasStage;
-    box.appendChild(sessionRow(session, detail, lastNode && !detail?.todos?.length));
-    if (detail?.todos?.length) {
+    box.appendChild(sessionRow(session, detail, lastNode && !hasChildren, openTasks, toggleTasks));
+    if (openTasks) {
       for (const row of taskRows(session, detail, lastNode)) box.appendChild(row);
     }
   });

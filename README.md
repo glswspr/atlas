@@ -15,8 +15,8 @@ Topics first, then the workspaces inside each topic:
 | Server | one pill per entry in `servers.json`: dot, name, port, a reason when it is not up |
 | Topic | Study, Games, Life, Code, Tools, Media — a heading with counts and a fold button |
 | Folder | the folder name, its full path, working count, needs-you count, session count |
-| Session | title, state (`working`, `needs you`, `failed`), elapsed time, cost, the last line it wrote |
-| Task | the newest `todowrite` list of that session, in progress first, done struck through |
+| Session | title, state (`working`, `needs you`, `failed`), elapsed time, cost, and a `▸ 3/5` task toggle |
+| Task | the newest `todowrite` list of that session, in progress first, done struck through, open or closed by the toggle |
 
 A server that is not up is the first thing on the page, because a dead link costs
 more than a closed topic.
@@ -24,6 +24,17 @@ more than a closed topic.
 Order at every level: something waiting on you, then work running, then most
 recent activity. A topic with nothing running starts folded, so the page opens on
 what is actually moving; click its `+` to open it.
+
+## The task list under a session
+
+A session with a task list shows `▸ 3/5` beside its title. Press it to open the
+list, press again to hide it. A working session starts open; a finished one
+starts closed with one line saying what is in progress, or how many tasks are
+still pending. The choice is remembered per session.
+
+The list comes from the newest page of the session's messages, and from older
+pages when a long session pushed its last `todowrite` out of that window. A
+session whose update time has not changed is not asked again.
 
 ## Projects without sessions
 
