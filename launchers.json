@@ -1,0 +1,33 @@
+{
+  "launchers": [
+    { "id": "site-darya", "name": "Darya — live", "kind": "url", "group": "Sites", "target": "https://glswspr.github.io/darya/" },
+    { "id": "site-line", "name": "the-line — live", "kind": "url", "group": "Sites", "target": "https://glswspr.github.io/the-line/" },
+    { "id": "site-donya", "name": "Donya dar Donjon — live", "kind": "url", "group": "Sites", "target": "https://glswspr.github.io/donya-dungeon/" },
+    { "id": "site-renderer", "name": "3D cross-eyed renderer — live", "kind": "url", "group": "Sites", "target": "https://glswspr.github.io/3d-cross-eyed-renderer/" },
+    { "id": "site-vid", "name": "Vid library — live", "kind": "url", "group": "Sites", "target": "https://vidlib.is-a.dev/" },
+
+    { "id": "session-darya", "name": "Session in Darya", "kind": "session", "group": "Sessions", "target": "C:\\Users\\behro\\Documents\\GitHub\\Darya" },
+    { "id": "session-games", "name": "Session in Games", "kind": "session", "group": "Sessions", "target": "C:\\Users\\behro\\Documents\\Games" },
+    { "id": "session-dashboard", "name": "Session in life-dashboard", "kind": "session", "group": "Sessions", "target": "C:\\Users\\behro\\Documents\\life-dashboard" },
+    { "id": "session-atlas", "name": "Session in atlas", "kind": "session", "group": "Sessions", "target": "C:\\Users\\behro\\Documents\\atlas" },
+    { "id": "session-ufg", "name": "Session in UFG", "kind": "session", "group": "Sessions", "target": "C:\\Users\\behro\\Documents\\Uni Assignments\\UFG" },
+    { "id": "session-open", "name": "Session in home", "kind": "session", "group": "Sessions", "target": "C:\\Users\\behro" },
+
+    { "id": "app-fastfiler", "name": "FastFiler", "kind": "app", "group": "Apps", "target": "C:\\Users\\behro\\Documents\\GitHub\\fastfiler\\target\\release\\fastfiler.exe" },
+    { "id": "app-unity", "name": "Unity Hub", "kind": "app", "group": "Apps", "target": "C:\\Program Files\\Unity Hub\\Unity Hub.exe" },
+    { "id": "app-studio", "name": "Studio One 7", "kind": "app", "group": "Apps", "target": "C:\\Program Files\\PreSonus\\Studio One 7\\Studio One.exe" },
+
+    { "id": "folder-darya", "name": "Darya", "kind": "folder", "group": "Folders", "target": "C:\\Users\\behro\\Documents\\GitHub\\Darya" },
+    { "id": "folder-games", "name": "Games", "kind": "folder", "group": "Folders", "target": "C:\\Users\\behro\\Documents\\Games" },
+    { "id": "folder-dashboard", "name": "life-dashboard", "kind": "folder", "group": "Folders", "target": "C:\\Users\\behro\\Documents\\life-dashboard" },
+    { "id": "folder-uni", "name": "Uni Assignments", "kind": "folder", "group": "Folders", "target": "C:\\Users\\behro\\Documents\\Uni Assignments" },
+    { "id": "folder-atlas", "name": "atlas", "kind": "folder", "group": "Folders", "target": "C:\\Users\\behro\\Documents\\atlas" },
+    { "id": "folder-github", "name": "GitHub", "kind": "folder", "group": "Folders", "target": "C:\\Users\\behro\\Documents\\GitHub" },
+
+    { "id": "server-study", "name": "C++ study", "kind": "server", "group": "Servers", "target": "study" },
+    { "id": "server-persona", "name": "Persona", "kind": "server", "group": "Servers", "target": "persona" },
+    { "id": "server-subtitle", "name": "Subtitle Studio", "kind": "server", "group": "Servers", "target": "subtitle" },
+    { "id": "server-farsi", "name": "farsi-posts", "kind": "server", "group": "Servers", "target": "farsi-posts" },
+    { "id": "server-golf", "name": "Golf on Mars", "kind": "server", "group": "Servers", "target": "golf-on-mars" }
+  ]
+}

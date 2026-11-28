@@ -239,6 +239,7 @@ def inspect_dirs(dirs):
 
 
 TOPICS = os.environ.get("ATLAS_TOPICS") or os.path.join(HERE, "topics.json")
+LAUNCHERS = os.environ.get("ATLAS_LAUNCHERS") or os.path.join(HERE, "launchers.json")
 
 
 def set_topic(folder, topic):
@@ -281,6 +282,85 @@ def set_topic(folder, topic):
     return True, topic or "rules"
 
 
+def load_launchers():
+    """Everything the page can start: a site, a program, a folder, a session, or
+    a server from servers.json. One registry, so the panel and the file agree."""
+    try:
+        with open(LAUNCHERS, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    entries = data.get("launchers") if isinstance(data, dict) else data
+    out = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        entry_id = str(entry.get("id") or "").strip()
+        target = str(entry.get("target") or "").strip()
+        kind = str(entry.get("kind") or "").strip()
+        if not entry_id or not target or kind not in ("url", "app", "folder", "session", "server"):
+            continue
+        item = {
+            "id": entry_id,
+            "name": entry.get("name") or entry_id,
+            "kind": kind,
+            "group": entry.get("group") or "Other",
+            "target": target,
+        }
+        if kind in ("app", "folder", "session"):
+            item["exists"] = os.path.isdir(target) if kind != "app" else os.path.isfile(target)
+        out.append(item)
+    return out
+
+
+def run_launcher(entry):
+    """Do one launch. Returns (ok, message, url)."""
+    kind = entry["kind"]
+    target = entry["target"]
+
+    if kind == "url":
+        import webbrowser
+        webbrowser.open(target)
+        return True, "opened", target
+
+    if kind == "folder":
+        if not os.path.isdir(target):
+            return False, "that folder is gone", ""
+        os.startfile(target)
+        return True, "opened", ""
+
+    if kind == "app":
+        if not os.path.isfile(target):
+            return False, "that program is not where the registry says", ""
+        subprocess.Popen([target], cwd=os.path.dirname(target),
+                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        return True, "started", ""
+
+    if kind == "server":
+        found = servers.entry_for(target)
+        result = servers.start(found)
+        return bool(result.get("ok")), result.get("message", ""), ""
+
+    if kind == "session":
+        if not os.path.isdir(target):
+            return False, "that folder is gone", ""
+        url, auth = credentials()
+        body = json.dumps({"title": os.path.basename(target) or target,
+                           "location": {"directory": target}}).encode()
+        request = urllib.request.Request(url + "/api/session", data=body, method="POST",
+                                         headers={"Authorization": auth,
+                                                  "content-type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                session = json.load(response)["data"]
+        except Exception as error:
+            return False, "the session was not created: %s" % str(error)[:120], ""
+        key = base64.b64encode(url.encode()).decode().rstrip("=")
+        return True, "session opened", url + "/server/" + key + "/session/" + session["id"]
+
+    return False, "unknown kind", ""
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "atlas"
@@ -306,6 +386,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path.startswith("/servers/status"):
                 self.status()
+                return
+            if self.path == "/launch":
+                self.reply(200, json.dumps({"data": load_launchers()}).encode(), "application/json")
                 return
             self.static()
         except (BrokenPipeError, ConnectionResetError):
@@ -354,6 +437,27 @@ class Handler(BaseHTTPRequestHandler):
             log("restart: board")
             self.reply(200, b'{"ok":true,"message":"the board is restarting"}', "application/json")
             threading.Timer(0.4, relaunch).start()
+            return
+
+        if self.path == "/launch/run":
+            try:
+                body = json.loads(payload or b"{}")
+            except ValueError:
+                body = {}
+            wanted = str(body.get("id") or "").strip()
+            entry = next((e for e in load_launchers() if e["id"] == wanted), None)
+            if not entry:
+                self.reply(404, json.dumps({"ok": False, "message": "no such launcher"}).encode(), "application/json")
+                return
+            try:
+                ok, message, url = run_launcher(entry)
+            except Exception:
+                log("launch %s failed\n%s" % (wanted, traceback.format_exc()[-600:]))
+                self.reply(500, json.dumps({"ok": False, "message": "the launch failed"}).encode(), "application/json")
+                return
+            log("launch: %s %s" % (wanted, message))
+            self.reply(200 if ok else 503,
+                       json.dumps({"ok": ok, "message": message, "url": url}).encode(), "application/json")
             return
 
         if self.path == "/servers/start":

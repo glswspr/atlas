@@ -232,6 +232,47 @@
 
   .more { padding: 5px 13px 9px; font-size: 11.5px; color: var(--faint); }
 
+  .launch-btn {
+    padding: 4px 12px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    color: var(--text); font-size: 12px; font-weight: 600;
+  }
+  .launch-btn:hover { border-color: var(--work); color: var(--work); }
+
+  .launch-panel {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(0, 0, 0, .35);
+    display: flex; justify-content: center; align-items: flex-start;
+    padding-top: 8vh;
+  }
+  .launch-panel[hidden] { display: none; }
+  .launch-box {
+    width: min(560px, calc(100vw - 32px));
+    max-height: 70vh; display: flex; flex-direction: column;
+    border: 1px solid var(--line); border-radius: 12px;
+    background: var(--panel); overflow: hidden;
+    box-shadow: 0 22px 60px rgba(0, 0, 0, .35);
+  }
+  .launch-box input {
+    font: inherit; font-size: 14px;
+    padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line);
+    background: transparent; color: var(--text); outline: none;
+  }
+  .launch-list { overflow-y: auto; padding: 6px; }
+  .launch-group {
+    padding: 8px 8px 4px; font-size: 10px; font-weight: 700;
+    letter-spacing: .1em; text-transform: uppercase; color: var(--faint);
+  }
+  .launch-item {
+    display: flex; align-items: baseline; gap: 8px; width: 100%;
+    padding: 7px 9px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--text); font-size: 13px; text-align: left;
+  }
+  .launch-item:hover, .launch-item[data-active="1"] { background: var(--panel-2); }
+  .launch-item small { color: var(--faint); font-size: 11px; margin-left: auto; }
+  .launch-item[data-missing="1"] { color: var(--faint); }
+  .launch-empty { padding: 10px; color: var(--faint); font-size: 13px; }
+
   @media (max-width: 520px) {
     main { padding: 12px; gap: 12px; }
     header { gap: 8px; }
@@ -252,6 +293,7 @@
 <body>
 <header>
   <h1>Atlas</h1>
+  <button id="btn-launch" class="launch-btn" title="Launch anything (press /)">Launch</button>
   <div class="chips">
     <span class="chip" id="chip-live"><span class="dot" id="dot-live"></span>Working <b id="n-working">0</b></span>
     <span class="chip" id="chip-needs"><span class="dot needs"></span>Needs you <b id="n-needs">0</b></span>
@@ -277,6 +319,13 @@
 </section>
 
 <main id="board"></main>
+
+<div class="launch-panel" id="launch-panel" hidden>
+  <div class="launch-box" role="dialog" aria-label="Launch">
+    <input id="launch-search" placeholder="Search sites, apps, folders, sessions" autocomplete="off" spellcheck="false" />
+    <div id="launch-list" class="launch-list"></div>
+  </div>
+</div>
 <script>
 const STORE = "atlas:model";
 const FOLD = "atlas:folded";
@@ -1173,6 +1222,111 @@ document.getElementById("btn-restart-board").addEventListener("click", () => con
 // One place closes every move menu, so a stray click cannot leave one open.
 document.addEventListener("click", () => {
   for (const menu of document.querySelectorAll(".move-menu")) menu.hidden = true;
+});
+
+// ---------- launcher ----------
+
+let launchers = { at: 0, list: [] };
+
+async function loadLaunchers() {
+  if (Date.now() - launchers.at < 30000 && launchers.list.length) return launchers.list;
+  try {
+    const res = await fetch("/launch", { cache: "no-store" });
+    if (!res.ok) throw new Error("launch " + res.status);
+    launchers = { at: Date.now(), list: (await res.json()).data || [] };
+  } catch {}
+  return launchers.list;
+}
+
+function drawLaunchers(filter) {
+  const list = document.getElementById("launch-list");
+  list.textContent = "";
+  const needle = filter.trim().toLowerCase();
+  const shown = launchers.list.filter(item =>
+    !needle || item.name.toLowerCase().includes(needle) || item.group.toLowerCase().includes(needle));
+  if (!shown.length) {
+    list.innerHTML = '<div class="launch-empty">Nothing matches.</div>';
+    return;
+  }
+  const groups = new Map();
+  for (const item of shown) {
+    if (!groups.has(item.group)) groups.set(item.group, []);
+    groups.get(item.group).push(item);
+  }
+  for (const [group, items] of groups) {
+    const head = document.createElement("div");
+    head.className = "launch-group";
+    head.textContent = group;
+    list.appendChild(head);
+    for (const item of items) {
+      const button = document.createElement("button");
+      button.className = "launch-item";
+      button.dataset.id = item.id;
+      if (item.exists === false) button.dataset.missing = "1";
+      button.innerHTML = "<span>" + escapeHTML(item.name) + "</span><small>" + escapeHTML(item.kind) + "</small>";
+      button.addEventListener("click", () => runLauncher(item, button));
+      list.appendChild(button);
+    }
+  }
+}
+
+async function runLauncher(entry, button) {
+  button.disabled = true;
+  const note = button.querySelector("small");
+  if (note) note.textContent = "…";
+  try {
+    const res = await fetch("/launch/run", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-atlas": "1" },
+      body: JSON.stringify({ id: entry.id }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (body.url) window.open(body.url, "_blank");
+    if (body.ok === false) {
+      if (note) note.textContent = body.message || "failed";
+    } else {
+      closeLauncher();
+    }
+  } catch {
+    if (note) note.textContent = "the board is not running";
+  }
+  button.disabled = false;
+}
+
+async function openLauncher() {
+  const panel = document.getElementById("launch-panel");
+  panel.hidden = false;
+  const search = document.getElementById("launch-search");
+  search.value = "";
+  drawLaunchers("");
+  await loadLaunchers();
+  drawLaunchers("");
+  search.focus();
+}
+
+function closeLauncher() {
+  document.getElementById("launch-panel").hidden = true;
+}
+
+document.getElementById("btn-launch").addEventListener("click", openLauncher);
+document.getElementById("launch-search").addEventListener("input", event => drawLaunchers(event.target.value));
+document.getElementById("launch-search").addEventListener("keydown", event => {
+  if (event.key === "Escape") closeLauncher();
+  if (event.key === "Enter") {
+    const first = document.querySelector(".launch-item");
+    if (first) first.click();
+  }
+});
+document.getElementById("launch-panel").addEventListener("click", event => {
+  if (event.target.id === "launch-panel") closeLauncher();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") closeLauncher();
+  const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || "");
+  if (event.key === "/" && !typing) {
+    event.preventDefault();
+    openLauncher();
+  }
 });
 
 restore();

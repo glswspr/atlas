@@ -81,12 +81,19 @@ class BoardTests(unittest.TestCase):
         cls.topics = os.path.join(cls.temp, "topics.json")
         with open(cls.topics, "w", encoding="utf-8") as handle:
             json.dump({"fallback": "Other", "topics": [{"name": "Code", "match": ["github"]}]}, handle)
+        cls.launchers = os.path.join(cls.temp, "launchers.json")
+        with open(cls.launchers, "w", encoding="utf-8") as handle:
+            json.dump({"launchers": [
+                {"id": "site-test", "name": "Test site", "kind": "url", "group": "Sites", "target": "https://example.com/"},
+                {"id": "folder-test", "name": "Test folder", "kind": "folder", "group": "Folders", "target": cls.temp},
+            ]}, handle)
         os.environ["ATLAS_STATE"] = cls.service
         cls.upstream = start_upstream()
         cls.board = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "board.py"), "--port", str(PORT), "--idle", "600"],
             cwd=HERE,
-            env={**os.environ, "ATLAS_STATE": cls.service, "ATLAS_TOPICS": cls.topics},
+            env={**os.environ, "ATLAS_STATE": cls.service, "ATLAS_TOPICS": cls.topics,
+                 "ATLAS_LAUNCHERS": cls.launchers},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -203,6 +210,33 @@ class BoardTests(unittest.TestCase):
         with urllib.request.urlopen(BOARD + "/topics.json", timeout=10) as response:
             saved = json.load(response)
         self.assertNotIn("C:\\some\\workspace", saved.get("folders", {}))
+
+    def test_launch_lists_the_registry(self):
+        with urllib.request.urlopen(BOARD + "/launch", timeout=10) as response:
+            data = json.load(response)["data"]
+        self.assertTrue(data, "the launcher list should not be empty")
+        kinds = {entry["kind"] for entry in data}
+        self.assertTrue(kinds.issubset({"url", "app", "folder", "session", "server"}))
+        self.assertTrue(all(entry["id"] and entry["group"] for entry in data))
+
+    def test_launch_refuses_an_unknown_id(self):
+        body = json.dumps({"id": "no-such-launcher"}).encode()
+        request = urllib.request.Request(
+            BOARD + "/launch/run", data=body, method="POST",
+            headers={"content-type": "application/json", "x-atlas": "1"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(caught.exception.code, 404)
+
+    def test_launch_needs_the_header(self):
+        request = urllib.request.Request(
+            BOARD + "/launch/run", data=b'{"id":"x"}', method="POST",
+            headers={"content-type": "application/json"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=6)
+        self.assertEqual(caught.exception.code, 403)
 
     def test_zz_board_exits_when_the_page_stops_asking(self):
         # A second board with a 4 second idle window; asking it nothing must end it.
