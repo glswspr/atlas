@@ -238,6 +238,20 @@ class BoardTests(unittest.TestCase):
             urllib.request.urlopen(request, timeout=6)
         self.assertEqual(caught.exception.code, 403)
 
+    def test_a_command_on_the_path_is_resolved(self):
+        import servers
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "servers.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"python": sys.executable, "servers": [
+                {"id": "path-test", "name": "Path test", "port": 8999, "folder": folder,
+                 "command": ["python", "-c", "print(1)"]},
+            ]}, handle)
+        entries, problems = servers.load_registry(path)
+        self.assertEqual(problems, [])
+        self.assertTrue(os.path.isabs(entries[0]["command"][0]), "the program should resolve to a full path")
+        self.assertTrue(os.path.isfile(entries[0]["command"][0]))
+
     def test_zz_board_exits_when_the_page_stops_asking(self):
         # A second board with a 4 second idle window; asking it nothing must end it.
         board = subprocess.Popen(

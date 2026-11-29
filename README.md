@@ -36,6 +36,27 @@ The list comes from the newest page of the session's messages, and from older
 pages when a long session pushed its last `todowrite` out of that window. A
 session whose update time has not changed is not asked again.
 
+## Servers, including the OpenCode server itself
+
+`servers.json` lists every local server Atlas keeps an eye on. It now includes
+the OpenCode server at 127.0.0.1:28894, so it gets a pill with its port and its
+state like any other entry, and can be started from the pill or from Launch.
+
+```json
+{ "id": "opencode", "name": "OpenCode", "port": 28894,
+  "folder": "C:\\Users\\behro", "path": "/",
+  "command": ["opencode", "service", "start"], "auto": true }
+```
+
+A program named on the PATH is resolved to its full path, and a launcher that
+exits at once still counts as started if its port answers within the timeout,
+which is what `opencode service start` does.
+
+Three things bring the server back, all through this one entry: the watchdog in
+the board after a minute down while a page is open, the one-minute ensure task
+while an Atlas window is open, and the start action on its pill. An entry you
+stop by hand stays stopped.
+
 ## Launching everything
 
 **Launch** in the header, or press `/`, opens one panel that starts anything in

@@ -11,6 +11,15 @@
       "auto": false
     },
     {
+      "id": "opencode",
+      "name": "OpenCode",
+      "port": 28894,
+      "folder": "C:\\Users\\behro",
+      "path": "/",
+      "command": ["opencode", "service", "start"],
+      "auto": true
+    },
+    {
       "id": "study",
       "name": "C++ study",
       "port": 8898,

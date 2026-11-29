@@ -27,6 +27,7 @@ import ctypes.wintypes as wt
 import http.client
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -232,6 +233,14 @@ def load_registry(path=None):
             entry["command"].append(
                 str(part).replace("{python}", python).replace("{folder}", entry["folder"]).replace("{port}", str(entry["port"]))
             )
+        # A command may name a program on PATH, which is how the OpenCode server
+        # is started: `opencode service start`.
+        if entry["command"]:
+            exe = entry["command"][0]
+            if not os.path.isabs(exe) and not os.path.isfile(exe):
+                found = shutil.which(exe)
+                if found:
+                    entry["command"][0] = found
         entries.append(entry)
 
     for entry in entries:
@@ -581,8 +590,9 @@ def start(entry, timeout=12):
             answered, _status = http_answers(port, entry["path"], 1.0)
             if answered:
                 break
-        if process.poll() is not None:
-            break
+        # A launcher such as `opencode service start` exits at once and the
+        # daemon binds a moment later, so the launcher exiting is not a failure
+        # by itself: only a port that never answers is.
         time.sleep(0.1)
 
     if answered:

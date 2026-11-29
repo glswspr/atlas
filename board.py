@@ -155,6 +155,18 @@ def restart_server():
     return False, "the restart ran but the server did not answer"
 
 
+def start_upstream_from_registry():
+    """Start the OpenCode server through the one registry that also feeds the
+    server pills and the one-minute ensure task. Falls back to a direct service
+    restart when the registry has no entry for it."""
+    try:
+        entry = servers.entry_for("opencode")
+        result = servers.start(entry)
+        return bool(result.get("ok")), result.get("message", "")
+    except Exception:
+        return restart_server()
+
+
 def watchdog(idle):
     """Poll the server while a page is open, and stop the board when the page
     goes quiet. Restarts the OpenCode server only if it stays down a minute."""
@@ -178,8 +190,9 @@ def watchdog(idle):
         elif down_since is None:
             down_since = time.time()
         elif time.time() - down_since > 60:
-            log("watchdog: server down for a minute, restarting")
-            restart_server()
+            log("watchdog: server down for a minute, starting it")
+            ok, message = start_upstream_from_registry()
+            log("watchdog: %s %s" % ("started" if ok else "could not start", message))
             down_since = time.time()
 
 
@@ -624,19 +637,32 @@ def atlas_window_open():
 
 
 def ensure(port, idle):
-    """Start the board only when an Atlas window is open and the board is down."""
-    if answering(port):
-        return 0
+    """Keep what an open Atlas window needs: the board itself, and every server
+    in servers.json marked auto. With no Atlas window open, nothing is started."""
     if not atlas_window_open():
         log("ensure: no Atlas window, nothing started")
         return 0
-    log("ensure: an Atlas window is open with no board, starting one")
-    subprocess.Popen(
-        [windowless_python(), os.path.abspath(__file__), "--port", str(port), "--idle", str(idle)],
-        cwd=HERE,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
-        close_fds=True,
-    )
+
+    if answering(port):
+        log("ensure: board is up")
+    else:
+        log("ensure: an Atlas window is open with no board, starting one")
+        subprocess.Popen(
+            [windowless_python(), os.path.abspath(__file__), "--port", str(port), "--idle", str(idle)],
+            cwd=HERE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
+            close_fds=True,
+        )
+
+    # The OpenCode server and the other auto entries are part of what Atlas
+    # promises to keep up, so a window being open is enough to bring them back.
+    try:
+        result = servers.ensure()
+        for row in result.get("data", []) if isinstance(result, dict) else []:
+            if row.get("state") != "up":
+                log("ensure: server %s %s %s" % (row.get("id"), row.get("state"), row.get("detail", "")))
+    except Exception:
+        log("ensure: servers could not be checked\n%s" % traceback.format_exc()[-400:])
     return 0
 
 

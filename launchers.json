@@ -24,6 +24,9 @@
     { "id": "folder-atlas", "name": "atlas", "kind": "folder", "group": "Folders", "target": "C:\\Users\\behro\\Documents\\atlas" },
     { "id": "folder-github", "name": "GitHub", "kind": "folder", "group": "Folders", "target": "C:\\Users\\behro\\Documents\\GitHub" },
 
+    { "id": "site-opencode", "name": "OpenCode — the app", "kind": "url", "group": "Sites", "target": "http://127.0.0.1:28894/" },
+
+    { "id": "server-opencode", "name": "OpenCode server", "kind": "server", "group": "Servers", "target": "opencode" },
     { "id": "server-study", "name": "C++ study", "kind": "server", "group": "Servers", "target": "study" },
     { "id": "server-persona", "name": "Persona", "kind": "server", "group": "Servers", "target": "persona" },
     { "id": "server-subtitle", "name": "Subtitle Studio", "kind": "server", "group": "Servers", "target": "subtitle" },
